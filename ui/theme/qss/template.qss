@@ -1,0 +1,614 @@
+﻿/* 主题模板：占位符 $key 由 theme_manager 用 COLORS[theme] 渲染（string.Template） */
+QMainWindow, QWidget#AppRoot {
+    background: $background;
+    color: $text_primary;
+}
+QWidget#TopBar {
+    background: $surface;
+    border-bottom: 1px solid $divider;
+}
+QWidget#SideBar {
+    background: $surface;      /* 侧栏与画布同色系但更亮/更沉一档，靠 1px 分隔线断开 */
+    border-right: 1px solid $divider;
+}
+QLabel {
+    color: $text_primary;
+    background: transparent;
+}
+QLabel#Caption, QLabel[role="caption"] {
+    color: $text_secondary;
+    font-size: $font_caption;
+}
+QLabel[role="title"] {
+    font-size: $font_title;
+    font-weight: bold;
+}
+QLabel[role="preview_head"] {
+    background: $surface_variant;
+    color: $text_secondary;
+    padding: 6px 8px;
+    border-bottom: 1px solid $divider;
+    font-weight: bold;
+}
+/* 次级按钮：描边式（透明底 + 细边框），hover 浮出浅底并点亮边框。
+   纯幽灵按钮在暗色下只剩文字、认不出是可点的；堆灰底又显得笨重，描边是折中解。 */
+QPushButton {
+    background: transparent;
+    color: $text_primary;
+    border: 1px solid $divider;
+    border-radius: $radius_sm;
+    padding: 6px 14px;
+}
+QPushButton:hover {
+    background: $hover_bg;
+    border-color: $primary;
+}
+QPushButton:pressed { background: $group_header_bg; border-color: $primary; }
+/* 键盘焦点：所有可点控件统一 2px 主色描边（鼠标点击不显示，Tab 走查可见）。
+   边框加粗 1px 时同步收 1px 内边距，保证获焦/失焦不产生位移。 */
+QPushButton:focus { border: 2px solid $primary; padding: 5px 13px; }
+QPushButton:disabled {
+    background: transparent;
+    color: $text_secondary;
+    border-color: $divider;
+}
+QPushButton#Primary, QPushButton[role="primary"] {
+    background: $btn_primary_bg;
+    color: $btn_primary_text;
+    border: 1px solid $btn_primary_bg;
+    font-weight: bold;
+}
+QPushButton#Primary:hover, QPushButton[role="primary"]:hover {
+    background: $btn_primary_hover;
+    border-color: $btn_primary_hover;
+}
+QPushButton#Primary:pressed, QPushButton[role="primary"]:pressed {
+    background: $btn_primary_hover;
+    border-color: $btn_primary_hover;
+}
+/* 主色/危险/成功按钮的禁用态：否则蓝色底会让人以为还能点 */
+QPushButton#Primary:disabled, QPushButton[role="primary"]:disabled,
+QPushButton[role="danger"]:disabled, QPushButton[role="success"]:disabled {
+    background: $surface_variant;
+    color: $text_secondary;
+    border: 1px solid $divider;
+}
+/* 主色按钮的焦点态：蓝底上再描蓝边看不出，改成加深底色 + 亮色内描边 */
+QPushButton#Primary:focus, QPushButton[role="primary"]:focus {
+    background: $btn_primary_hover;
+    border: 2px solid $btn_primary_text;
+    padding: 5px 13px;
+}
+QPushButton[role="danger"] {
+    background: $btn_danger_bg;
+    color: white;
+    border-color: $btn_danger_bg;
+}
+QPushButton[role="danger"]:hover { background: $error_color; border-color: $error_color; }
+QPushButton[role="danger"]:pressed { background: $error_color; border-color: $error_color; }
+QPushButton[role="success"] {
+    background: $btn_located_bg;
+    color: white;
+    border-color: $btn_located_bg;
+}
+/* 返回顶部悬浮按钮：主色圆形，覆盖在结果区分栏右下角。
+   注意：此处不写 min/max 尺寸——QSS 含尺寸属性时 Qt stylesheet 引擎会用它
+   覆盖代码 setFixedSize(44,44)（实测 sizeHint 取代固定尺寸），尺寸只由代码控制。 */
+QPushButton[role="floattop"] {
+    background: $btn_primary_bg;
+    color: $btn_primary_text;
+    border: none;
+    border-radius: 22px;
+    font-size: $font_label;
+}
+QPushButton[role="floattop"]:hover { background: $btn_primary_hover; }
+QPushButton[role="floattop"]:pressed { background: $btn_primary_hover; }
+/* 筛选胶囊（不可读文件按原因分类）：未选中为细描边，选中以主色描边+浅底 */
+QPushButton[role="filter"] {
+    background: transparent;
+    color: $text_secondary;
+    border: 1px solid $divider;
+    border-radius: 12px;
+    padding: 4px 12px;
+    font-size: $font_caption;
+}
+QPushButton[role="filter"]:hover { color: $text_primary; border-color: $primary; }
+QPushButton[role="filter"]:checked {
+    background: $group_header_bg;
+    color: $primary;
+    border-color: $primary;
+}
+/* 覆盖通用 QPushButton:focus 的 2px 边框/内边距，避免点选时胶囊尺寸跳动 */
+QPushButton[role="filter"]:focus { border-width: 1px; padding: 4px 12px; }
+QPushButton#NavItem {
+    text-align: left;
+    padding: 10px 14px;
+    border-radius: $radius_md;
+    background: transparent;
+    color: $text_secondary;
+    font-size: $font_body;
+}
+QPushButton#NavItem:hover { background: $hover_bg; color: $text_primary; }
+QPushButton#NavItem:pressed { background: $group_header_bg; color: $text_primary; }
+QPushButton#NavItem:checked {
+    background: $group_header_bg;
+    color: $text_primary;
+    font-weight: bold;
+}
+/* 自绘标题栏窗口控制按钮（无边框/毛玻璃窗口） */
+QToolButton[role="winctl"] {
+    background: transparent;
+    color: $text_secondary;
+    border: none;
+    border-radius: $radius_xs;
+    padding: 4px 12px;
+    font-size: $font_body;
+}
+QToolButton[role="winctl"]:hover { background: $hover_bg; color: $text_primary; }
+QToolButton[role="winctl_close"] {
+    background: transparent;
+    color: $text_secondary;
+    border: none;
+    border-radius: $radius_xs;
+    padding: 4px 12px;
+    font-size: $font_body;
+}
+QToolButton[role="winctl_close"]:hover { background: $error_color; color: white; }
+/* 设置页毛玻璃内置背景选择按钮 */
+QPushButton[role="backdrop"] {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: $radius_sm;
+    padding: 2px;
+}
+QPushButton[role="backdrop"]:hover { border-color: $divider; }
+QPushButton[role="backdrop"]:checked { border-color: $primary; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {
+    background: $surface_variant;
+    color: $text_primary;
+    border: 1px solid $divider;
+    border-radius: $radius_sm;
+    padding: 5px $space_sm;
+    selection-background-color: $primary;
+}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+    border: 2px solid $primary;
+    padding: 4px 7px;            /* 边框多 1px，内边距少 1px：整框尺寸不变，不抖动 */
+    background: $surface;
+}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {
+    color: $text_secondary;
+    background: $surface;
+    border-color: $divider;
+}
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox::down-arrow {
+    image: url("$chevron_down");
+    width: 10px; height: 10px;
+}
+QComboBox QAbstractItemView {
+    background: $popup_bg;     /* 独立半透明毛玻璃面板：不透明渲染，无窗口级透明（避免卡顿/假死） */
+    color: $text_primary;
+    selection-background-color: $group_header_bg;  /* 选中项：与结果树选中一致，深浅主题均可读 */
+    selection-color: $text_color;
+    border: 1px solid $divider;   /* 可见边框，与普通内容区分 */
+    border-radius: $radius_md;
+    padding: 4px;
+    outline: none;
+}
+QComboBox QAbstractItemView::item {
+    padding: 6px 12px;
+    border-radius: 5px;
+}
+/* 数字输入框的上下步进器：去掉系统灰色凸起按钮，只留透明热区 */
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    background: transparent;
+    border: none;
+    width: 18px;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+    background: $hover_bg;
+    border-radius: $radius_xs;
+}
+/* 数字步进器：透明热区 + 细箭头（系统默认箭头在暗色主题下几乎不可见） */
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
+    image: url("$chevron_up");
+    width: 8px; height: 8px;
+}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+    image: url("$chevron_down");
+    width: 8px; height: 8px;
+}
+
+QCheckBox, QRadioButton {
+    color: $text_primary;
+    spacing: 6px;
+    background: transparent;
+}
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 16px; height: 16px;
+}
+QCheckBox::indicator {
+    border: 1px solid $divider;
+    border-radius: $radius_xs;
+    background: $surface;
+}
+QCheckBox::indicator:hover { border-color: $primary; }
+/* 选中态：主题蓝底 + 白色勾（勾是 SVG 叠图，QSS 本身画不出对勾） */
+QCheckBox::indicator:checked {
+    background: $btn_primary_bg;
+    border-color: $btn_primary_bg;
+    image: url("$check_icon");
+}
+QCheckBox::indicator:checked:hover {
+    background: $btn_primary_hover;
+    border-color: $btn_primary_hover;
+}
+QCheckBox::indicator:disabled { background: $surface_variant; }
+QRadioButton::indicator {
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+    background: $surface;
+}
+QRadioButton::indicator:hover { border-color: $primary; }
+QRadioButton::indicator:checked {
+    background: $btn_primary_bg;
+    border-color: $btn_primary_bg;
+    image: url("$radio_icon");
+}
+QRadioButton::indicator:checked:hover {
+    background: $btn_primary_hover;
+    border-color: $btn_primary_hover;
+}
+QListWidget#SidebarList {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+/* 导航项外观由 NavListWidget 的委托整行自绘（选中底色点击后淡出，折叠态无选中） */
+QStackedWidget#ContentStack { background: $background; }
+QFrame#Card {
+    background: $surface;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+}
+
+/* 占位/引导文案：弱化两档，用于面板空态（避免抢占正文视线） */
+QLabel[role="placeholder"] { color: $text_secondary; font-size: $font_caption; }
+/* 统计项的语义色：警告（不可读）与成功（可释放空间） */
+QLabel[tone="warning"] { color: $warning; }
+QLabel[tone="success"] { color: $success; }
+
+/* 文件属性面板：左面板底部的"检查器"区——透明底 + 顶部细分隔线，
+   不再套一层卡片（避免卡片里再套卡的方块感） */
+QFrame#PropertyPanel {
+    background: transparent;
+    border: none;
+    border-top: 1px solid $divider;
+    border-radius: 0;
+}
+
+/* 设置页：内容限宽居中，行式设置项 hover 微亮，底部保存栏常驻 */
+QWidget#SettingsContent { background: transparent; }
+QWidget#SettingRow {
+    background: transparent;
+    border-radius: $radius_sm;
+}
+QWidget#SettingRow:hover { background: $hover_bg; }
+QLabel[role="setting_label"] { color: $text_primary; font-size: $font_body; }
+QFrame#SettingsFooter {
+    background: $surface;
+    border-top: 1px solid $divider;
+}
+
+/* 工具栏“更多”下拉：与次级按钮同款描边，但不显示菜单箭头（文案自带 ▾） */
+QToolButton#MoreActions {
+    background: transparent;
+    color: $text_primary;
+    border: 1px solid $divider;
+    border-radius: $radius_sm;
+    padding: 6px 12px;
+}
+QToolButton#MoreActions:hover { background: $hover_bg; border-color: $primary; }
+QToolButton#MoreActions:pressed { background: $group_header_bg; }
+QToolButton#MoreActions:focus { border: 2px solid $primary; padding: 5px 11px; }
+QToolButton#MoreActions::menu-indicator { image: none; width: 0; }
+
+/* 折叠分组卡片：标题栏整行可点，hover 有底色反馈 */
+QFrame#Section {
+    background: $surface;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+}
+QWidget#SectionHeader {
+    background: transparent;
+    border: none;
+    border-radius: 9px;
+}
+QWidget#SectionHeader:hover { background: $hover_bg; }
+QWidget#SectionBody { background: transparent; }
+QLabel[role="section_icon"] { font-size: $font_label; }
+QLabel[role="section_title"] { color: $text_primary; font-size: $font_body; font-weight: bold; }
+QLabel[role="section_summary"] { color: $text_secondary; font-size: $font_caption; }
+QLabel[role="section_arrow"] { color: $text_secondary; font-size: $font_micro; }
+
+/* 扫描后配置摘要条 */
+QWidget#SummaryBar {
+    background: $hover_bg;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+}
+
+/* 结果区空状态 */
+QFrame#EmptyState { background: transparent; border: none; }
+QLabel[role="empty_icon"] { font-size: 40px; }
+QLabel[role="empty_title"] { color: $text_primary; font-size: $font_label; font-weight: bold; }
+QLabel[role="empty_hint"] { color: $text_secondary; font-size: $font_body; }
+QGroupBox {
+    background: $surface;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+    /* 标题（含 emoji 图标）画在 margin 区：margin 必须大于标题行高(~16px)，
+       否则标题会压在分组上边框上。20px = 16px 标题 + 4px 呼吸位 */
+    margin-top: 20px;
+    padding-top: 8px;
+    color: $text_primary;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 4px;
+    color: $title_color;
+}
+/* 滚动区一律透明：QScrollArea 的 viewport 默认按 Window 角色铺底，
+   嵌在白色/深色卡片里会露出一块"灰色底"（与卡片差 10 余个色阶），这里统一抹平 */
+QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+/* 标签页：默认样式的标签栏是浅灰长条、pane 是白底，在深色主题下极突兀。
+   改为"胶囊标签 + 透明面板"，与折叠卡片同一套视觉语言。 */
+QTabWidget::pane {
+    background: transparent;
+    border: none;
+    top: -1px;
+}
+QTabBar { background: transparent; }
+QTabBar::tab {
+    background: transparent;
+    color: $text_secondary;
+    border: none;
+    border-radius: $radius_sm;
+    padding: 7px 14px;
+    margin-right: 4px;
+}
+QTabBar::tab:hover { background: $hover_bg; color: $text_primary; }
+QTabBar::tab:selected {
+    background: $group_header_bg;
+    color: $text_primary;
+    font-weight: bold;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: $divider;
+    border-radius: 5px;
+    min-height: 30px;
+}
+QScrollBar::handle:vertical:hover { background: $text_secondary; }
+QScrollBar::handle:vertical:pressed { background: $primary; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 0;
+}
+QScrollBar::handle:horizontal {
+    background: $divider;
+    border-radius: 5px;
+    min-width: 30px;
+}
+QScrollBar::handle:horizontal:hover { background: $text_secondary; }
+QScrollBar::handle:horizontal:pressed { background: $primary; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+/* 富文本/纯文本查看器：默认的凹陷边框在暗色下像一块灰色凹槽，改为与卡片一致的平面 */
+QTextEdit, QTextBrowser, QPlainTextEdit {
+    background: $surface;
+    color: $text_primary;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+    padding: 6px 8px;
+    selection-background-color: $primary;
+}
+
+/* 列表：行间用发丝线分隔、行内留白，两行条目（时间/统计）不再糊成一片 */
+QListWidget::item {
+    padding: 6px 8px;
+    border-bottom: 1px solid $divider;
+    border-radius: 0;
+}
+QListWidget::item:hover { background: $hover_bg; color: $text_primary; }
+QListWidget::item:selected {
+    background: $group_header_bg;
+    color: $text_primary;
+}
+QListWidget::item:selected:!active {
+    background: $group_header_bg;
+    color: $text_primary;
+}
+
+QTreeWidget, QTreeView, QTableWidget, QTableView, QListView {
+    background: $surface;
+    color: $text_primary;
+    alternate-background-color: $row_alt_bg;
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+    outline: none;
+}
+/* 表格：融入卡片（无外框/透明底），去掉 Excel 式网格线，只留淡斑马纹 + 行 hover */
+QTableWidget, QTableView {
+    background: transparent;
+    border: none;
+    gridline-color: transparent;
+}
+/* 表格行：不用斑马纹（暗色下两档灰差得太明显，像一块块灰砖），
+   改用发丝线分行，与列表保持同一套视觉语言 */
+QTableWidget::item, QTableView::item {
+    padding: 5px 8px;
+    border-bottom: 1px solid $divider;
+}
+QTableWidget::item:hover, QTableView::item:hover { background: $hover_bg; }
+QTableWidget::item:selected, QTableView::item:selected {
+    background: $group_header_bg;
+    color: $text_primary;
+}
+QTableCornerButton::section { background: transparent; border: none; }
+QTreeWidget::item, QTreeView::item { padding: 4px; }
+/* 表头：包装器本身透明，否则 section 设成 transparent 时会漏出系统默认灰块 */
+QHeaderView { background: transparent; }
+QHeaderView::section {
+    background: transparent;
+    color: $text_secondary;
+    border: none;
+    border-bottom: 1px solid $divider;
+    padding: 6px;
+}
+QTableWidget QHeaderView::section, QTableView QHeaderView::section {
+    padding: 7px 8px;
+    font-weight: bold;
+}
+/* 结果树项背景透明（卡片由 paintEvent 预绘制）。行高由 ResultTree.ROW_H 经 sizeHint 统一为 28px（组=6行=168px），勿用 min-height 设置（对行高无效） */
+QTreeView#ResultTree {
+    border: none; border-radius: 0;   /* 去除通用 QTreeWidget 的 1px 边框+8px 圆角：二者都会吃掉这个 viewport 上下约1px 且不自动清零，导致与右侧预览区(无边框/圆角)产生首末±1px 错位；边框圆角已由 paintEvent 自绘卡片替代 */
+    /* 原生"行面板"选中底色会在缩进/分支区留一块主题色方块（QSS ::branch 管不到）；
+       置透明后选中态完全由 paintEvent 自绘色带表达。 */
+    selection-background-color: transparent;
+    selection-color: $text_primary;
+}
+QTreeView#ResultTree::item {
+    background: transparent;
+    outline: none;
+}
+/* 注：不要给 ::branch 写样式——一旦命中，QSS 会接管分支子控件，展开箭头
+   在部分样式下变成不绘制。选中底色问题已由 selection-background-color: transparent 解决。 */
+/* 选中/悬停底色置透明：原生色带是整行方块（方角、铺到视口边缘），会盖住
+   paintEvent 自绘的卡片圆角与柔光。选中/悬停/当前行统一改由 paintEvent 自绘
+   圆角色带，并裁剪在卡片内（见 ResultTree.row_band）。文字色仍保持主色。 */
+QTreeView#ResultTree::item:hover {
+    background: transparent;
+    color: $text_primary;
+}
+QTreeView#ResultTree::item:selected {
+    background: transparent;
+    color: $text_primary;
+}
+QTreeView#ResultTree::item:selected:active {
+    background: transparent;
+    color: $text_primary;
+}
+QTreeView#ResultTree::item:selected:!active {
+    background: transparent;
+    color: $text_primary;
+}
+/* 注：不做 ::indicator 定制——QSS 定制 indicator 在 Windows native(vista) style 下会让
+   QTreeWidget 的 checkbox 完全不绘制（含组标题行），且 margin/border 均不可靠。
+   选框改用原生绘制，并置于文件名列(COL_NAME)文字之前（见 result_tree.py）。 */
+QProgressBar {
+    background: $surface_variant;
+    border: none;
+    border-radius: $radius_sm;
+    text-align: center;
+    color: $text_secondary;
+    height: 14px;
+}
+QProgressBar::chunk {
+    background: $primary;
+    border-radius: $radius_sm;
+}
+QToolTip {
+    background: $elev_bg;
+    color: $text_primary;
+    border: 1px solid $elev_border;
+    border-radius: $radius_sm;
+    padding: 6px;
+}
+/* 下拉弹出列表：默认弹出层是系统灰白，暗色主题下像一块补丁。
+   用 elev_* 浮层色：比卡片亮一档 + 略深描边，视觉上确实"浮在内容之上"。 */
+QComboBox QAbstractItemView {
+    background: $elev_bg;
+    color: $text_primary;
+    border: 1px solid $elev_border;
+    border-radius: $radius_sm;
+    padding: 4px;
+    outline: none;
+    selection-background-color: $group_header_bg;
+    selection-color: $text_primary;
+}
+QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: $radius_xs; }
+
+/* 对话框/消息框：避免默认灰底与主题色板不一致 */
+QDialog, QMessageBox { background: $background; color: $text_primary; }
+QMessageBox QLabel { color: $text_primary; }
+
+QMenu {
+    background: $elev_bg;
+    color: $text_primary;
+    border: 1px solid $elev_border;
+    border-radius: $radius_sm;
+    padding: 4px;
+}
+QMenu::item { padding: 6px 20px; border-radius: $radius_xs; }
+QMenu::item:selected { background: $group_header_bg; }
+/* 分栏拖拽条：平时隐形（卡片自身已有边框），hover 才浮出主色提示可拖 */
+QSplitter::handle { background: transparent; }
+QSplitter::handle:hover { background: $primary; }
+QStatusBar {
+    background: $surface;
+    color: $text_secondary;
+    border-top: 1px solid $divider;
+}
+QSlider::groove:horizontal {
+    height: 6px;
+    background: $surface_variant;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    background: $primary;
+    border-radius: 7px;
+}
+QLabel[role="preview"] {
+    background: $surface;
+    border: 1px solid $primary;
+    border-radius: $radius_md;
+    padding: 4px;
+}
+/* 大图预览对话框：图区画框（渐变+描边，替代系统灰底）与右上角关闭按钮（尺寸由代码控制） */
+QFrame#PreviewStage {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 $surface_variant, stop:1 $background);
+    border: 1px solid $divider;
+    border-radius: $radius_md;
+}
+QPushButton#PreviewClose {
+    background: transparent;
+    color: $text_secondary;
+    border: none;
+    border-radius: $radius_lg;
+    padding: 0px;
+    font-size: $font_label;
+}
+QPushButton#PreviewClose:hover {
+    background: $hover_bg;
+    color: $text_primary;
+}
+QPushButton#PreviewClose:pressed { background: $group_header_bg; color: $text_primary; }
+/* 细分隔线（高度由代码控制，这里只给颜色） */
+QFrame[role="hairline"] { background: $divider; border: none; }

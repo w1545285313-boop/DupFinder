@@ -1,0 +1,34 @@
+# DupFinder 运行依赖（Python 3.10+，Windows）
+# 安装：pip install -r requirements.txt
+
+# ---- 必需 ----
+PyQt6>=6.5.0
+PyQt6-Qt6>=6.5.0
+Pillow>=9.0.0
+psutil>=5.9.0
+
+# ---- 图片查重：感知哈希 / 直方图 / SSIM / 特征点 ----
+imagehash>=4.3.1
+numpy>=1.23.0
+scikit-image>=0.20.0
+scikit-learn>=1.2.0
+
+# ---- 视频查重：帧抽取 / ORB / SIFT ----
+opencv-python>=4.8.0
+
+# ---- 媒体信息与音频指纹 ----
+pymediainfo>=6.0.0
+acoustid>=1.3.0
+
+# ---- 回收站删除与还原（Windows）----
+pywin32>=306
+Send2Trash>=1.8.0
+
+# ---- 可选：深度特征聚类 / CLIP 跨模态（体积大，未装则对应模式自动灰显）----
+# tensorflow>=2.12.0
+# torch>=2.0.0
+# torchvision>=0.15.0
+# transformers>=4.30.0
+
+# ---- 打包 ----
+# pyinstaller>=6.0.0

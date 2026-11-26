@@ -1,0 +1,47 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+*.egg-info/
+.eggs/
+dist/
+build/
+pip-wheel-metadata/
+
+# ---- 测试与缓存 ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- PyInstaller 产物 ----
+dist_v*/
+*.spec.bak
+
+# ---- 随包外部二进制（体积过大，请自行下载）----
+ffmpeg.exe
+ffprobe.exe
+MediaInfo.dll
+
+# ---- 运行时生成 ----
+*.log
+.duplicate_finder/
+cache.db
+*_cache.db
+history.json
+config.json
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
