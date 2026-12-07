@@ -60,20 +60,56 @@ DupFinder 面向「硬盘里有一堆重复的图片和视频，但普通工具�
 - 缩略图懒加载 + 悬浮预览 + 媒体详情面板（分辨率、编码、码率、帧率、音轨等）。
 - 自定义标题栏、渐变进度条、Toast 提示、骨架屏占位，纯手写 QSS 主题，无第三方 UI 框架。
 
-## 安装与运行
+## 快速上手（不用装任何东西）
 
-环境：**Windows 10/11** + **Python 3.10+**
+1. 到 [**Releases**](https://github.com/w1545285313-boop/DupFinder/releases) 下 `DupFinder-v2.0-win64.zip`（291 MB）
+2. **完整解压**到本地硬盘 —— 别在压缩包里直接双击，也别放 U 盘跑
+3. 双击 `DupFinder.exe` → 点「＋ 添加文件夹」→ 选模式 → 「🚀 开始扫描」
+
+> 首次运行会弹 **「Windows 已保护你的电脑」**，这是没买代码签名证书的正常现象，不是病毒。
+> 点「更多信息」→「仍要运行」，或右键 exe → 属性 → 勾「解除锁定」。
+
+**详细图文教程（模式怎么选、结果怎么看、怎么安全删除、常见报错）：[docs/使用教程.md](docs/使用教程.md)**
+
+## 从源码运行
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/w1545285313-boop/DupFinder.git
 cd DupFinder
 pip install -r requirements.txt
 python main.py
 ```
 
-### 外部程序（视频相关功能需要）
+### 系统要求
 
-把 `ffmpeg.exe` 与 `ffprobe.exe` 放到项目根目录或加入 `PATH`。缺失时图片功能正常，视频缩略图与帧提取不可用（程序会降级提示，不会崩溃）。
+| 项 | 要求 |
+| --- | --- |
+| 系统 | **Windows 10 / 11 x64**（PyQt6 不支持 Win7；没有 32 位构建） |
+| Python（源码版） | **3.10 / 3.11**（已验证）。3.12+ 部分包可能还没有预编译 wheel |
+| 磁盘（打包版） | 解压后约 737 MB |
+| 网络 | 不需要（纯本地计算，不联网） |
+
+### 依赖说明（三个容易踩的坑）
+
+**1. 音频指纹的包名是 `pyacoustid`，不是 `acoustid`**
+
+PyPI 上不存在 `acoustid` 这个包（`pip install acoustid` 会直接报 `No matching distribution found`），但 `import acoustid` 又是对的。requirements.txt 里已写成正确的 `pyacoustid`。
+
+**2. `opencv-python` 要锁在 4.x**
+
+5.x 是重大版本，API 有变化。requirements.txt 里已写 `opencv-python>=4.8,<5`，自己装时别装 5。
+
+**3. 国内装依赖慢**
+
+```bash
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+### 外部程序（源码版跑视频功能需要）
+
+把 `ffmpeg.exe` 与 `ffprobe.exe` 放到**项目根目录**（和 `main.py` 同级）或加入 `PATH`。打包版已内置，源码版不内置。
+
+缺失时图片功能完全正常，只有视频缩略图和帧提取不可用 —— 程序会降级提示，不会崩。
 
 `MediaInfo.dll` 由 `pip install pymediainfo` 自带，用于媒体详情读取。
 
@@ -116,6 +152,21 @@ pyinstaller dupfinder.spec --noconfirm --clean
 ```
 
 设计上 `core/` 完全不含 Qt，界面只是它的一个前端 —— 后续加 CLI 或 Web 前端不需要重写业务逻辑。
+
+## 常见问题
+
+| 问题 | 怎么办 |
+| --- | --- |
+| 双击弹「Windows 已保护你的电脑」 | 未签名的正常现象 → 「更多信息」→「仍要运行」 |
+| 双击没反应 / 一闪就退 | `DupFinder.exe` 必须和 `_internal\` 在同一层，单独拷 exe 出来打不开 |
+| 视频没有缩略图 | 源码版缺 `ffmpeg.exe`/`ffprobe.exe`，放到项目根目录 |
+| `pip install` 报 `acoustid` 找不到 | 正确包名是 **`pyacoustid`** |
+| 扫描 C 盘，`C:\Windows`、`Program Files` 里找不到重复 | 默认跳过这三类路径（避免误删系统组件），可在设置里放开 |
+| 扫描慢 / 内存高 | 视频模式要解码，先用 `only_time`、`size+time` 粗筛；机械盘把线程降到 4~8 |
+| 杀毒软件报毒 | PyInstaller 通病，加白名单；或直接用源码版 `python main.py` |
+| 想彻底卸载 | 删程序目录 + 删 `%USERPROFILE%\.duplicate_finder\` |
+
+更多细节（29 种模式怎么选、8 种保留策略、安全删除流程）见 **[docs/使用教程.md](docs/使用教程.md)**。
 
 ## 已知限制
 

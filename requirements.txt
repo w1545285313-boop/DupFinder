@@ -1,34 +1,38 @@
-# DupFinder 运行依赖（Python 3.10+，Windows）
+# DupFinder 运行依赖
+# Python 3.10 / 3.11 已验证（3.12+ 部分包可能没有预编译 wheel）
 # 安装：pip install -r requirements.txt
+# 国内网络慢加镜像：pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
-# ---- 必需 ----
-PyQt6>=6.5.0
-PyQt6-Qt6>=6.5.0
-Pillow>=9.0.0
-psutil>=5.9.0
+# ---- 必需（缺了直接起不来）----
+PyQt6>=6.5,<7
+Pillow>=9.0,<14
+psutil>=5.9,<8
+numpy>=1.23,<3
 
 # ---- 图片查重：感知哈希 / 直方图 / SSIM / 特征点 ----
-imagehash>=4.3.1
-numpy>=1.23.0
-scikit-image>=0.20.0
-scikit-learn>=1.2.0
+imagehash>=4.3,<5
+scipy>=1.10,<2
+scikit-image>=0.20,<0.28
+scikit-learn>=1.2,<2
 
 # ---- 视频查重：帧抽取 / ORB / SIFT ----
-opencv-python>=4.8.0
+# 注意锁 <5：opencv-python 5.x 是重大版本，API 与 4.x 不兼容（cv2 直接 import 会失败或行为变化）
+opencv-python>=4.8,<5
 
 # ---- 媒体信息与音频指纹 ----
-pymediainfo>=6.0.0
-acoustid>=1.3.0
+pymediainfo>=6.0,<8
+# 注意：PyPI 包名是 pyacoustid，import 名才是 acoustid
+pyacoustid>=1.3,<2
 
 # ---- 回收站删除与还原（Windows）----
 pywin32>=306
-Send2Trash>=1.8.0
+Send2Trash>=1.8,<3
 
-# ---- 可选：深度特征聚类 / CLIP 跨模态（体积大，未装则对应模式自动灰显）----
-# tensorflow>=2.12.0
-# torch>=2.0.0
-# torchvision>=0.15.0
-# transformers>=4.30.0
+# ---- 可选：深度特征 / CLIP 跨模态（体积大，未装则对应模式自动灰显）----
+# tensorflow>=2.12,<2.17
+# torch>=2.0
+# torchvision>=0.15
+# transformers>=4.30
 
 # ---- 打包 ----
-# pyinstaller>=6.0.0
+# pyinstaller>=6.0

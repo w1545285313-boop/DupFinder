@@ -41,6 +41,20 @@ DEFAULT_AHASH_THREADS = 8
 BATCH_SIZE = 200
 
 
+def _under_any(path, prefixes):
+    """path 是否位于 prefixes 里某个目录之下（按目录边界匹配，不误伤同前缀目录）。
+
+    C:\\Windows          → 跳过 C:\\Windows、C:\\Windows\\System32
+    C:\\Windows          → 不跳过 C:\\Windows.old、C:\\Windows10备份
+    """
+    p = os.path.normcase(os.path.normpath(path))
+    for raw in prefixes:
+        base = os.path.normcase(os.path.normpath(raw)).rstrip("\\")
+        if p == base or p.startswith(base + "\\"):
+            return True
+    return False
+
+
 class ScanCallbacks:
     """扫描进度回调集合（全部可选，UI 层按需接线）。"""
 
@@ -116,7 +130,9 @@ class ScanWorker:
                         if entry.name in SKIP_DIRS or entry.name.startswith('.') or entry.name in s.exclude_dirs:
                             continue
                         full_path = entry.path
-                        if any(full_path.startswith(p) for p in SKIP_PATHS):
+                        # 前缀匹配必须带上路径分隔符，否则 C:\Windows.old、C:\Windows10备份
+                        # 这类目录也会被当成 C:\Windows 一起跳过（找不回的"扫不到"）
+                        if _under_any(full_path, SKIP_PATHS):
                             continue
                         stack.append(entry.path)
                     elif entry.is_file():
