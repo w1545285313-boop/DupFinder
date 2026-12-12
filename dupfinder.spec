@@ -66,6 +66,8 @@ a = Analysis(
     excludes=[
         # 与项目功能无关的大依赖（项目代码不 import）
         "matplotlib", "numba", "IPython",
+        # pandas 是 scikit-learn 的可选依赖，打了 16 MB 进来却一次都没调用
+        "pandas",
         # 深度学习 / CLIP（体积最大的两个模式：深度特征聚类、跨模态匹配）。
         # 已从打包排除，运行期 deps 探测返回 False 自动降级灰显，后续以扩展方式植入。
         "torch", "torchvision", "torchaudio", "tensorflow", "keras",

@@ -6,7 +6,17 @@
   <img src="assets/app.ico" width="96" alt="DupFinder">
 </p>
 
-![扫描与查重主界面](assets/screenshot-scan.png)
+![扫描结果：3 个分组，重复 1 组，可释放 28.8 KB](assets/screenshot-result.png)
+
+<table>
+<tr>
+<td width="50%"><img src="assets/screenshot-scan.png" alt="扫描与查重"><br><sub>扫描与查重：选目录、选模式、开始扫描</sub></td>
+<td width="50%"><img src="assets/screenshot-tools.png" alt="智能工具"><br><sub>智能工具：聚类 / 文件去对比 / 媒体详情对比</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="assets/screenshot-settings.png" alt="管理设置"><br><sub>管理设置：主题、线程、GPU 加速、删除方式、快捷键全部可调</sub></td>
+</tr>
+</table>
 
 ---
 

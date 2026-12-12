@@ -43,6 +43,28 @@ def _tool_available(name):
     return which(name) is not None
 
 
+# ---------------------------------------------------------------- Unicode 路径读图
+def _imread(path, flags=None):
+    """cv2.imread 的 Unicode 路径版。
+
+    Windows 上 cv2.imread / cv2.VideoCapture 走的是 ANSI 文件 API，
+    遇到中文路径直接返回 None（且不报错），表现为"中文目录里的图片一个都查不出来"。
+    改成 np.fromfile 读字节 + imdecode 解码，绕开 ANSI 限制。
+    """
+    try:
+        import numpy as _np
+        if deps.cv2 is None:
+            return None
+        data = _np.fromfile(path, dtype=_np.uint8)
+        if data.size == 0:
+            return None
+        imread_flag = deps.cv2.IMREAD_COLOR if flags is None else flags
+        return deps.cv2.imdecode(data, imread_flag)
+    except Exception as e:
+        logger.warning(f"读图失败（Unicode 路径回退也失败）：{path} - {e}")
+        return None
+
+
 class FeatureExtractor:
     """文件特征提取与查重 key 计算（线程安全：key 计算互斥写缓存）。"""
 
@@ -197,7 +219,7 @@ class FeatureExtractor:
     def _get_image_hash(self, path):
         if deps.HAS_OPENCV and deps.cv2 is not None:
             try:
-                img = deps.cv2.imread(path)
+                img = _imread(path)
                 if img is None:
                     return None
                 img = deps.cv2.cvtColor(img, deps.cv2.COLOR_BGR2RGB)
@@ -224,7 +246,7 @@ class FeatureExtractor:
         if deps.HAS_OPENCV and deps.cv2 is not None:
             try:
                 import numpy as np
-                img = deps.cv2.imread(path)
+                img = _imread(path)
                 if img is None:
                     return None
                 img = deps.cv2.cvtColor(img, deps.cv2.COLOR_BGR2RGB)
@@ -252,7 +274,7 @@ class FeatureExtractor:
     def _get_image_dhash(self, path):
         if deps.HAS_OPENCV and deps.cv2 is not None:
             try:
-                img = deps.cv2.imread(path)
+                img = _imread(path)
                 if img is None:
                     return None
                 img = deps.cv2.cvtColor(img, deps.cv2.COLOR_BGR2GRAY)
@@ -278,7 +300,7 @@ class FeatureExtractor:
         if not deps.HAS_OPENCV or deps.cv2 is None:
             return None
         try:
-            img = deps.cv2.imread(path)
+            img = _imread(path)
             if img is None:
                 return None
             img = deps.cv2.resize(img, (256, 256))
@@ -317,7 +339,7 @@ class FeatureExtractor:
         if not deps.HAS_OPENCV or deps.cv2 is None:
             return None
         try:
-            img = deps.cv2.imread(path, deps.cv2.IMREAD_GRAYSCALE)
+            img = _imread(path, deps.cv2.IMREAD_GRAYSCALE)
             if img is None:
                 return None
             img = deps.cv2.resize(img, (256, 256))
@@ -334,7 +356,7 @@ class FeatureExtractor:
         if not deps.HAS_OPENCV or deps.cv2 is None:
             return None
         try:
-            img = deps.cv2.imread(path, deps.cv2.IMREAD_GRAYSCALE)
+            img = _imread(path, deps.cv2.IMREAD_GRAYSCALE)
             if img is None:
                 return None
             img = deps.cv2.resize(img, (256, 256))
@@ -353,7 +375,7 @@ class FeatureExtractor:
             return None
         try:
             import numpy as np
-            img = deps.cv2.imread(path)
+            img = _imread(path)
             if img is None:
                 return None
             img = deps.cv2.resize(img, (256, 256))
@@ -382,7 +404,7 @@ class FeatureExtractor:
             return None
         try:
             import numpy as np
-            img = deps.cv2.imread(path)
+            img = _imread(path)
             if img is None:
                 return None
             img = deps.cv2.resize(img, (128, 128))
