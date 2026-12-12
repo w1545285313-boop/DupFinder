@@ -6,6 +6,28 @@
   <img src="assets/app.ico" width="96" alt="DupFinder">
 </p>
 
+## 先选一条路
+
+<table>
+<tr><th></th><th>只是想用（99% 的人）</th><th>想改代码 / 自己构建</th></tr>
+<tr><td><b>怎么做</b></td><td>去 <a href="https://github.com/w1545285313-boop/DupFinder/releases">Releases</a> 下 zip → 解压 → <b>双击 <code>DupFinder.exe</code></b></td><td><code>git clone</code> → <code>pip install -r requirements.txt</code> → <code>python main.py</code></td></tr>
+<tr><td><b>主入口</b></td><td><b><code>DupFinder.exe</code></b>（16.7 MB，图形界面）</td><td><code>main.py</code>（命令行启动，需要 Python）</td></tr>
+<tr><td><b>需要装 Python</b></td><td>❌ 不需要</td><td>✅ 需要 3.10 / 3.11</td></tr>
+<tr><td><b>需要 pip 装依赖</b></td><td>❌ 不需要（PyQt6 / OpenCV / NumPy / SciPy / scikit-learn / Pillow 全内置）</td><td>✅ 需要</td></tr>
+<tr><td><b>需要 ffmpeg</b></td><td>❌ 不需要（ffmpeg + ffprobe + MediaInfo 已在包内）</td><td>✅ 要自己放到项目根目录</td></tr>
+<tr><td><b>体积</b></td><td>295 MB（解压后 746 MB）</td><td>约 500 KB</td></tr>
+</table>
+
+**仓库首页显示的是源码** —— `main.py` 只是源码入口，普通用户不需要看它。下 Release 的 exe，解压后只有两样东西：
+
+```
+DupFinder\
+├── DupFinder.exe        ← 双击这个
+└── _internal\           ← 840 个文件，Python 解释器 + 全部依赖 + ffmpeg，别动
+```
+
+**里面没有任何 .py 文件、没有 python.exe**，不需要装 Python、不需要 pip、不需要另外下 ffmpeg。
+
 ![扫描结果：3 个分组，重复 1 组，可释放 28.8 KB](assets/screenshot-result.png)
 
 <table>
@@ -81,7 +103,10 @@ DupFinder 面向「硬盘里有一堆重复的图片和视频，但普通工具�
 
 **详细图文教程（模式怎么选、结果怎么看、怎么安全删除、常见报错）：[docs/使用教程.md](docs/使用教程.md)**
 
-## 从源码运行
+## 从源码运行（开发者）
+
+> 只是想用的话不用看这节 —— 直接下 [Release](https://github.com/w1545285313-boop/DupFinder/releases) 的 exe 双击。
+> `main.py` 是源码入口，跑起来和打包版是同一个界面，但需要你自己装环境。
 
 ```bash
 git clone https://github.com/w1545285313-boop/DupFinder.git
