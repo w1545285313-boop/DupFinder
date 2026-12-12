@@ -4,14 +4,23 @@
 
 ### 修复（影响功能）
 
-- **中文路径下的图片一张都查不出来**（最严重的一个）
+- **中文路径下的感知哈希类查重全部失效**（最严重的一个）
   Windows 上 `cv2.imread()` 走的是 ANSI 文件 API，遇到非 ASCII 路径**直接返回 `None` 且不抛异常**。而原代码 8 处都是：
   ```python
   img = deps.cv2.imread(path)
   if img is None:
       return None          # ← 连 PIL/imagehash 的兜底都被这句挡掉了
   ```
-  结果：图片放在 `D:\照片\`、`C:\Users\张三\Pictures\` 这类中文目录下，pHash / aHash / dHash / SSIM / 直方图 / ORB / SIFT **全部静默失效** —— 用户只会觉得"这软件找不到重复文件"。
+  结果：8 种依赖 OpenCV 读图的模式（pHash / aHash / dHash / 直方图 / SSIM / ORB / SIFT / 深度特征）在中文目录下**静默失效**；`image_md5` 与 `image_size` 不走 cv2，不受影响。
+
+  实测对照（中文目录，3 个文件其中 2 个内容完全相同）：
+
+  | 模式 | v2.0 | v2.1 |
+  | --- | --- | --- |
+  | `image_phash` | **0 组** | 1 组 |
+  | `image_hash` | **0 组** | 1 组 |
+  | `image_md5` | 1 组 | 1 组 |
+  | `image_size` | 1 组 | 1 组 |
 
   实测证据（同一台机器、同一张图）：
   ```
