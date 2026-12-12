@@ -80,14 +80,25 @@ pip install -r requirements.txt
 python main.py
 ```
 
-### 系统要求
+### 系统要求与兼容性
+
+| 系统 | 支持 | 说明 |
+| --- | --- | --- |
+| **Windows 10 x64（1607+）** | ✅ | 实测环境 Win10 LTSC 19044 |
+| **Windows 11 x64** | ✅ | 同架构同 DWM，预期正常 |
+| Windows 10 / 11 **32 位** | ❌ | 没有 32 位构建 |
+| **Windows 7 / 8 / 8.1** | ❌ | PyQt6 6.x 最低要求 Win10 1809，启动即失败 |
+| Windows Server / ARM64 / 虚拟机 | ⚠️ | 未验证，可能毛玻璃退化（不影响功能） |
 
 | 项 | 要求 |
 | --- | --- |
-| 系统 | **Windows 10 / 11 x64**（PyQt6 不支持 Win7；没有 32 位构建） |
 | Python（源码版） | **3.10 / 3.11**（已验证）。3.12+ 部分包可能还没有预编译 wheel |
 | 磁盘（打包版） | 解压后约 737 MB |
 | 网络 | 不需要（纯本地计算，不联网） |
+
+**打包版是自包含的** —— 我做过实测：把 `PATH` 砍到只剩系统目录、把 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 全指向空目录（相当于一台没装过 Python 的新电脑），程序照样启动、界面正常渲染、ffmpeg 照样抽帧成功。exe 的 DLL 依赖只有 `user32/comctl32/kernel32/advapi32/gdi32` + 自带的 `python310.dll`。
+
+**完整的兼容性矩阵、10 条已知问题、故障自救表：[docs/兼容性与已知问题.md](docs/兼容性与已知问题.md)**
 
 ### 依赖说明（三个容易踩的坑）
 
