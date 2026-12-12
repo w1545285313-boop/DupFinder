@@ -134,7 +134,7 @@ python main.py
 | 磁盘（打包版） | 解压后约 737 MB |
 | 网络 | 不需要（纯本地计算，不联网） |
 
-**打包版是自包含的** —— 我做过实测：把 `PATH` 砍到只剩系统目录、把 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 全指向空目录（相当于一台没装过 Python 的新电脑），程序照样启动、界面正常渲染、ffmpeg 照样抽帧成功。exe 的 DLL 依赖只有 `user32/comctl32/kernel32/advapi32/gdi32` + 自带的 `python310.dll`。
+**打包版是自包含的** —— 实测过：把 `PATH` 砍到只剩系统目录、把 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 全指向空目录（相当于一台没装过 Python 的新电脑），程序照样启动、界面正常渲染、ffmpeg 照样抽帧成功。exe 的 DLL 依赖只有 `user32/comctl32/kernel32/advapi32/gdi32` + 包内自带的 `python312.dll`。
 
 **完整的兼容性矩阵、10 条已知问题、故障自救表：[docs/兼容性与已知问题.md](docs/兼容性与已知问题.md)**
 

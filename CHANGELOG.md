@@ -23,7 +23,7 @@
   > 附：`cv2.VideoCapture()` 在 opencv 4.13 上**已经支持** Unicode 路径（实测中文路径 `isOpened=True` 且能读帧），所以视频那 12 处不用改。
 
 - **扫描跳过系统目录时的前缀误伤**
-  `core/scanner.py` 用裸前缀匹配判断排除路径，导致 `C:\Windows.old`、`C:\Windows10备份`、`C:\Program Files备份` 这类目录被当成 `C:\Windows` / `C:\Program Files` **整目录跳过**，而且没有任何提示 —— 用户会以为"程序扫不到我的文件"。
+  `core/scanner.py` 用裸前缀匹配判断排除路径，导致 `C:\Windows.old`、`C:\Windows10备份`、`C:\Program Files备份` 这类目录被当成 `C:\Windows` / `C:\Program Files` **整目录跳过**，而且没有任何提示 —— 用户会认为"程序扫不到文件"。
   改为按目录边界匹配（`_under_any()`），9 个用例全部通过。
 
 - **依赖清单里的包名是错的**
