@@ -10,15 +10,15 @@ import os
 import shutil
 import time
 
-from PyQt6.QtCore import Qt, QThread, QTimer, QEvent, QPoint, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, QEvent, QPoint, QSize, pyqtSignal
 from PyQt6.QtGui import QCursor, QShortcut, QKeySequence, QAction
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QComboBox, QSpinBox, QCheckBox, QFileDialog, QMessageBox,
-    QFrame, QSplitter, QLineEdit, QDialog, QMenu, QToolButton,
+    QFrame, QSplitter, QLineEdit, QDialog, QMenu, QToolButton, QSizePolicy,
 )
 
-from core import config
+from core import config, deps
 from core.sysinfo import detect_optimal_threads
 from core.fileutils import (
     DEFAULT_THREADS, MAX_THREADS, format_file_size, get_file_size_safe,
@@ -38,8 +38,10 @@ from ..widgets.preview_panel import PreviewPanel, LargePreviewDialog
 from ..widgets.media_compare import MediaCompareDialog
 from ..widgets.property_panel import PropertyPanel
 from ..widgets.stat_chip import StatChip
+from ..icons import bind_icon, icon as _icon
 from ..widgets.spinner import Spinner
 from ..widgets.collapsible import CollapsibleSection
+from ..icons import icon
 from .. import motion
 from ..widgets.toast import Toast
 from ..widgets.drop_support import DropPathsMixin
@@ -174,7 +176,7 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(8)
 
-        title = QLabel("🔍 扫描与查重")
+        title = QLabel("扫描与查重")
         title.setProperty("role", "title")
         lay.addWidget(title)
 
@@ -201,22 +203,25 @@ class ScanPage(DropPathsMixin, QWidget):
         self._summary_text.setProperty("role", "caption")
         self._summary_text.setWordWrap(True)
         sb.addWidget(self._summary_text, 1)
-        self._btn_reconfigure = QPushButton("⚙️ 重新配置")
+        self._btn_reconfigure = QPushButton("重新配置")
+        bind_icon(self._btn_reconfigure, "refresh")
         self._btn_reconfigure.clicked.connect(self._reconfigure)
         sb.addWidget(self._btn_reconfigure)
         self._summary_bar.setVisible(False)
         lay.addWidget(self._summary_bar)
 
         # ---- 文件夹 ----
-        self.sec_folders = CollapsibleSection("扫描文件夹", "📂", summary="未添加")
+        self.sec_folders = CollapsibleSection("扫描文件夹", "folder", summary="未添加")
         gl = self.sec_folders.content_layout()
         self.folder_list = QListWidget()
         self.folder_list.setMaximumHeight(140)
         gl.addWidget(self.folder_list)
         btn_row = QHBoxLayout()
-        btn_add = QPushButton("➕ 添加文件夹")
+        btn_add = QPushButton("添加文件夹")
+        bind_icon(btn_add, "plus")
         btn_add.clicked.connect(self._add_folders)
-        btn_del = QPushButton("➖ 移除")
+        btn_del = QPushButton("移除")
+        bind_icon(btn_del, "minus")
         btn_del.clicked.connect(self._remove_folder)
         btn_row.addWidget(btn_add)
         btn_row.addWidget(btn_del)
@@ -224,7 +229,7 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.addWidget(self.sec_folders)
 
         # ---- 模式 ----
-        self.sec_mode = CollapsibleSection("查重模式", "🎯")
+        self.sec_mode = CollapsibleSection("查重模式", "search")
         self.mode_combo = QComboBox()
         for label, key in MODES:
             self.mode_combo.addItem(label, key)
@@ -232,7 +237,7 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.addWidget(self.sec_mode)
 
         # ---- 选项（基础）----
-        self.sec_options = CollapsibleSection("扫描选项", "⚙️")
+        self.sec_options = CollapsibleSection("扫描选项", "sliders")
         ol = self.sec_options.content_layout()
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -244,7 +249,7 @@ class ScanPage(DropPathsMixin, QWidget):
         row.addStretch(1)
         # 自动匹配硬件线程：勾选时按 CPU 核数回填线程数并写回配置；
         # 手动改线程数（勾选状态下）自动取消勾选并关闭自动匹配。
-        self.auto_thread_check = QCheckBox("🖥️ 自动匹配硬件线程")
+        self.auto_thread_check = QCheckBox("自动匹配硬件线程")
         self.auto_thread_check.setToolTip("勾选后按 CPU 核数自动设置最优线程数（核数×2，上限 32）")
         self._auto_tune_flag = True
         self.auto_thread_check.setChecked(bool(self._cfg.get("AUTO_TUNE_THREADS", True)))
@@ -255,10 +260,15 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.addWidget(self.sec_options)
 
         # ---- 高级选项（默认收起，避免常规使用被技术项淹没）----
-        self.sec_advanced = CollapsibleSection("高级选项", "🧪", collapsed=True, summary="默认")
+        self.sec_advanced = CollapsibleSection("高级选项", "spark", collapsed=True, summary="默认")
         al = self.sec_advanced.content_layout()
-        self.ahash_check = QCheckBox("AHash 内容预过滤")
-        self.ahash_check.setChecked(True)
+        self.ahash_check = QCheckBox("AHash 内容预过滤（实验性）")
+        # 默认关：实测占图片模式 67%~95% 的耗时，且在相似类模式（hist/phash/dHash/
+        # ORB/SIFT/深度特征）会按错误口径把真重复提前剔掉，打开即可能漏判。
+        self.ahash_check.setChecked(False)
+        self.ahash_check.setToolTip(
+            "仅在实测确认口径一致的模式上有效；其余模式打开后会漏判（真重复被提前过滤）。"
+            "当前版本默认不启用，源码白名单 scanner.AHASH_PREFILTER_MODES 为空。")
         self.ahash_check.stateChanged.connect(self._update_section_summaries)
         al.addWidget(self.ahash_check)
         self.incr_check = QCheckBox("增量扫描（缓存复用）")
@@ -281,16 +291,19 @@ class ScanPage(DropPathsMixin, QWidget):
         self._update_section_summaries()
 
         # ---- 扫描控制 ----
-        self.btn_scan = QPushButton("🚀 开始扫描")
+        self.btn_scan = QPushButton("开始扫描")
+        bind_icon(self.btn_scan, "play")
         self.btn_scan.setProperty("role", "primary")
         self.btn_scan.clicked.connect(self._start_scan)
         lay.addWidget(self.btn_scan)
 
         ctrl_row = QHBoxLayout()
-        self.btn_pause = QPushButton("⏸️ 暂停")
+        self.btn_pause = QPushButton("暂停")
+        bind_icon(self.btn_pause, "pause")
         self.btn_pause.clicked.connect(self._toggle_pause)
         self.btn_pause.setEnabled(False)
-        self.btn_stop = QPushButton("⏹️ 停止")
+        self.btn_stop = QPushButton("停止")
+        bind_icon(self.btn_stop, "stop")
         self.btn_stop.clicked.connect(self._stop_scan)
         self.btn_stop.setEnabled(False)
         ctrl_row.addWidget(self.btn_pause)
@@ -298,7 +311,7 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.addLayout(ctrl_row)
 
         # ---- 进度 ----
-        self.progress = GradientProgressBar(height=12)
+        self.progress = GradientProgressBar(style="rich")
         lay.addWidget(self.progress)
         self.status_label = QLabel("就绪")
         self.status_label.setProperty("role", "caption")
@@ -384,46 +397,69 @@ class ScanPage(DropPathsMixin, QWidget):
         self._empty_state = self._build_empty_state()
         lay.addWidget(self._empty_state, 1)
 
-        # ---- 结果工具栏 ----
+        # ---- 结果工具栏（两行：动作 / 排序与搜索）----
+        # 原来 15 个控件挤一行，sizeHint 约 1080px；而结果区在 1400 窗口下只有约 900，
+        # 按钮会被压到 sizeHint 以下导致文字被省略号截断（"选择策…"）。分两行后
+        # 动作排一行、筛选排一行，各自的横向预算都够，窄窗口也不会互相抢位。
         bar = QFrame(objectName="Card")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(10, 8, 10, 8)
+        bar_lay = QVBoxLayout(bar)
+        bar_lay.setContentsMargins(10, 8, 10, 8)
+        bar_lay.setSpacing(6)
+        bl = QHBoxLayout()
         bl.setSpacing(6)
 
-        self.btn_select_all = QPushButton("☑️ 全选")
+        self.btn_select_all = QPushButton("全选")
+        bind_icon(self.btn_select_all, "ok")
         self.btn_select_all.clicked.connect(lambda: (
             self.result_tree.select_all_files(), self._refresh_result_status()))
-        self.btn_invert = QPushButton("🔁 反选")
+        self.btn_invert = QPushButton("反选")
+        bind_icon(self.btn_invert, "repeat")
         self.btn_invert.clicked.connect(lambda: (
             self.result_tree.invert_checks(), self._refresh_result_status()))
-        self.btn_strategy = QPushButton("🎯 选择策略")
+        self.btn_strategy = QPushButton("策略")
+        bind_icon(self.btn_strategy, "filter")
         self.btn_strategy.setToolTip(
             "自动勾选：每组保留最新 / 最旧 / 最大 / 最小，其余标记为待删除")
         self.btn_strategy.clicked.connect(self._apply_strategy)
-        self.btn_delete = QPushButton("🗑️ 删除")
+        self.btn_delete = QPushButton("删除")
+        bind_icon(self.btn_delete, "trash")
         self.btn_delete.setProperty("role", "danger")
         self.btn_delete.clicked.connect(self._delete_checked)
-        self.btn_undo = QPushButton("↩️ 撤销")
+        self.btn_undo = QPushButton("撤销")
+        bind_icon(self.btn_undo, "undo")
         self.btn_undo.clicked.connect(self._undo_last)
-        self.btn_move = QPushButton("➡️ 移动")
+        self.btn_move = QPushButton("移动")
+        bind_icon(self.btn_move, "move")
         self.btn_move.clicked.connect(self._move_checked)
-        self.btn_export = QPushButton("💾 导出")
+        self.btn_export = QPushButton("导出")
+        bind_icon(self.btn_export, "export")
         self.btn_export.clicked.connect(self._export_result)
         for b in (self.btn_select_all, self.btn_invert, self.btn_strategy,
                   self.btn_delete, self.btn_undo, self.btn_move, self.btn_export):
             bl.addWidget(b)
         # 工具栏按钮原始文本（刷新时动态拼接当前勾选文件数）
         self._btn_base = {
-            self.btn_select_all: "☑️ 全选",
-            self.btn_invert: "🔁 反选",
-            self.btn_strategy: "🎯 选择策略",
-            self.btn_delete: "🗑️ 删除",
-            self.btn_move: "➡️ 移动",
+            self.btn_select_all: "全选",
+            self.btn_invert: "反选",
+            self.btn_strategy: "策略",
+            self.btn_delete: "删除",
+            self.btn_move: "移动",
         }
         # 原右键菜单选项移入“更多”菜单（见下方），这里不再单独建第二行工具栏
 
         bl.addStretch(1)
+        self.btn_more = QToolButton()
+        self.btn_more.setText("更多")
+        self.btn_more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        bind_icon(self.btn_more, "more")
+        self.btn_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_more.setObjectName("MoreActions")
+        bl.addWidget(self.btn_more)
+        bar_lay.addLayout(bl)
 
+        # 第二行：排序 + 搜索（搜索拉伸占满剩余宽度，窄窗口优先压缩搜索而不是动作按钮）
+        row2 = QHBoxLayout()
+        row2.setSpacing(6)
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("排序：默认", "default")
         self.sort_combo.addItem("按文件名", "name")
@@ -432,40 +468,42 @@ class ScanPage(DropPathsMixin, QWidget):
         self.sort_combo.setFixedWidth(120)
         self.sort_combo.setToolTip("只改变展示顺序，不影响勾选结果")
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
-        bl.addWidget(self.sort_combo)
+        row2.addWidget(self.sort_combo)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("🔎 搜索文件名/路径")
+        self.search_edit.setPlaceholderText("搜索文件名 / 路径")
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setFixedWidth(220)
+        self.search_edit.setMinimumWidth(140)
+        self.search_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_edit.textChanged.connect(self._on_filter_changed)
-        bl.addWidget(self.search_edit)
+        row2.addWidget(self.search_edit, 1)
+        bar_lay.addLayout(row2)
 
         # 次要动作收进“更多”菜单：原来两行工具栏 15 个按钮，信息密度过高；
         # 主操作（全选/反选/策略/删除/撤销/移动）留在行内，其余按使用频率排序进菜单。
-        self.btn_more = QToolButton()
-        self.btn_more.setText("更多 ▾")
-        self.btn_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.btn_more.setObjectName("MoreActions")
         menu = QMenu(self.btn_more)
-        for text, slot in (
-            ("勾选选中", self.result_tree.check_selected),
-            ("取消勾选", self.result_tree.uncheck_selected),
-            ("展开全部", self.result_tree.expandAll),
-            ("折叠全部", self.result_tree.collapseAll),
-            (None, None),
-            ("复制路径", self.result_tree.copy_selected_paths),
-            ("在资源管理器中显示", self.result_tree.show_selected_in_explorer),
-            ("打开文件", self.result_tree.open_selected_files),
-            (None, None),
-            ("对比元数据", lambda: self._on_compare_metadata()),
-            ("详细对比（MediaInfo）", self._on_media_info_compare),
-            ("查看不可读文件", self._show_unreadable_files),
+        for text, slot, icon_name in (
+            ("勾选选中", self.result_tree.check_selected, "ok"),
+            ("取消勾选", self.result_tree.uncheck_selected, "close"),
+            ("展开全部", self.result_tree.expandAll, "plus"),
+            ("折叠全部", self.result_tree.collapseAll, "minus"),
+            (None, None, None),
+            ("复制路径", self.result_tree.copy_selected_paths, "file"),
+            ("在资源管理器中显示", self.result_tree.show_selected_in_explorer, "folder"),
+            ("打开文件", self.result_tree.open_selected_files, "play"),
+            (None, None, None),
+            ("对比元数据", lambda: self._on_compare_metadata(), "compare"),
+            ("详细对比（MediaInfo）", self._on_media_info_compare, "info"),
+            ("查看不可读文件", self._show_unreadable_files, "warning"),
         ):
             if text is None:
                 menu.addSeparator()
                 continue
             act = QAction(text, menu)
+            # 记下图标名，切主题时 retint_tree() 能按新着色色重取（菜单项不在
+            # findChildren(QWidget) 里，靠控件 actions() 反查）
+            act.setProperty("dupIcon", icon_name)
+            act.setIcon(_icon(icon_name))
             act.triggered.connect(lambda _checked=False, _s=slot: _s())
             menu.addAction(act)
             # 保留同名按钮对象：工具栏外的入口（快捷键/测试/内部调用）仍按属性访问
@@ -494,7 +532,6 @@ class ScanPage(DropPathsMixin, QWidget):
                 self.btn_uncheck_sel = QPushButton(text)
                 self.btn_uncheck_sel.clicked.connect(self.result_tree.uncheck_selected)
         self.btn_more.setMenu(menu)
-        bl.addWidget(self.btn_more)
 
         lay.addWidget(bar)
         # 次级按钮对象保留（不加入布局），供快捷键与内部逻辑访问
@@ -528,7 +565,9 @@ class ScanPage(DropPathsMixin, QWidget):
         # 不放布局，用 move 手动定位（eventFilter 监听 wrap Resize 重定位）；
         # 尺寸用 setFixedSize 固定（手动 move 的控件几何由 sizeHint 决定，
         # QSS 的 min/max 宽高约束不作用于 move 定位的几何）。
-        self._top_btn = QPushButton("↑", wrap)
+        self._top_btn = QPushButton("", wrap)
+        bind_icon(self._top_btn, "arrow-up")
+        self._top_btn.setIconSize(QSize(18, 18))
         self._top_btn.setProperty("role", "floattop")
         self._top_btn.setToolTip("返回顶部")
         self._top_btn.setFixedSize(44, 44)
@@ -540,6 +579,12 @@ class ScanPage(DropPathsMixin, QWidget):
 
     # --------------------------------------------------- 空状态 / 折叠 / 摘要
 
+    def retint(self):
+        """主题切换后重取空状态大图标（56px 位图里烘焙的是旧主题色）。"""
+        icon_lbl = getattr(self, "_empty_icon", None)
+        if icon_lbl is not None:
+            icon_lbl.setPixmap(_icon("folder").pixmap(56, 56))
+
     def _build_empty_state(self) -> QWidget:
         """结果区空状态：日常是拖放引导 + 添加入口；扫描期间切换为加载动画。"""
         frame = QFrame(objectName="EmptyState")
@@ -548,8 +593,10 @@ class ScanPage(DropPathsMixin, QWidget):
         lay.setSpacing(10)
         lay.addStretch(1)
 
-        # 图标与加载动画互斥（扫描中只转圈，不再显示"添加文件夹"）
-        self._empty_icon = QLabel("🗂️")
+        # 图标与加载动画互斥（扫描中只转圈，不再显示"添加文件夹"）。
+        # 用 SVG 位图而不是 emoji：emoji 走彩色 emoji 字体，大小/基线不受控。
+        self._empty_icon = QLabel()
+        self._empty_icon.setPixmap(_icon("folder").pixmap(56, 56))
         self._empty_icon.setProperty("role", "empty_icon")
         self._empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -581,10 +628,12 @@ class ScanPage(DropPathsMixin, QWidget):
         row = QHBoxLayout(self._empty_actions)
         row.setContentsMargins(0, 0, 0, 0)
         row.addStretch(1)
-        btn_add = QPushButton("➕ 添加文件夹")
+        btn_add = QPushButton("添加文件夹")
+        bind_icon(btn_add, "plus")
         btn_add.setProperty("role", "primary")
         btn_add.clicked.connect(self._add_folders)
-        btn_history = QPushButton("🕘 查看历史记录")
+        btn_history = QPushButton("查看历史记录")
+        bind_icon(btn_history, "history")
         btn_history.clicked.connect(self._open_history_page)
         row.addWidget(btn_add)
         row.addWidget(btn_history)
@@ -651,7 +700,7 @@ class ScanPage(DropPathsMixin, QWidget):
             self._recent_lay.addWidget(label)
             for f in seen:
                 name = os.path.basename(f.rstrip("\\/")) or f
-                btn = QPushButton(f"📁 {name}")
+                btn = QPushButton(name)
                 btn.setToolTip(f)
                 btn.clicked.connect(lambda _=False, _f=f: self._use_recent_folder(_f))
                 self._recent_lay.addWidget(btn)
@@ -743,7 +792,7 @@ class ScanPage(DropPathsMixin, QWidget):
         folders = self.folder_list.count()
         mode = self._short_mode(self.mode_combo.currentText(), 8)
         threads = self.thread_spin.value()
-        self._summary_text.setText(f"📁 {folders} · 🎯 {mode} · ⚡ {threads} 线程")
+        self._summary_text.setText(f"{folders} 个文件夹 · {mode} · {threads} 线程")
         self._summary_bar.setVisible(True)
 
     def _reconfigure(self):
@@ -875,12 +924,17 @@ class ScanPage(DropPathsMixin, QWidget):
         t.signals.status.connect(self.status_label.setText)
         t.signals.file_processed.connect(self._on_file)
         t.signals.progress.connect(self._on_progress)
+        t.signals.stats.connect(self._on_scan_stats)
         t.signals.finished.connect(self._on_finished)
         t.finished.connect(t.deleteLater)
 
         self._set_scanning(True)
         self.progress.set_value(0)
+        self.progress.set_right_text("")
         self.file_label.setText("")
+        self._scan_t0 = None        # 首个进度信号到达时才开始算速率（排除收集/预过滤阶段）
+        self._scan_rate = 0.0
+        self._live_groups = 0
         self._stats_scan = None   # 新扫描开始：清空统计快照，统计区留白
         self._unreadable_items = []
         self.stats_box.setVisible(False)
@@ -892,11 +946,48 @@ class ScanPage(DropPathsMixin, QWidget):
         t.start()
 
     def _on_file(self, folder_short, file_short):
-        self.file_label.setText(f"📁 {folder_short}\n📄 {file_short}")
+        self.file_label.setText(f"{folder_short}\n{file_short}")
 
     def _on_progress(self, processed, total):
         self.progress.set_progress(processed, total)
+        # ETA 放进进度条右侧（内嵌，18px 档），状态行只留计数，避免同一句话出现两次
+        self.progress.set_right_text(self._eta_text(processed, total))
         self.status_label.setText(f"已处理 {processed}/{total} 个文件")
+
+    def _eta_text(self, processed, total):
+        """粗略剩余时间：只用"开始处理文件之后"的速率推算，避免把收集/预过滤算进去。
+
+        少于 30 个文件或刚起步（<1.5s）不报，波动太大反而误导。
+        """
+        if processed < 30 or total <= processed:
+            return ""
+        now = time.time()
+        if self._scan_t0 is None:
+            self._scan_t0 = now
+            return ""
+        elapsed = now - self._scan_t0
+        if elapsed < 1.5:
+            return ""
+        rate = processed / elapsed
+        if rate <= 0:
+            return ""
+        remain = (total - processed) / rate
+        if remain < 1:
+            return "即将完成"
+        if remain < 60:
+            return f"约剩 {int(remain)} 秒"
+        return f"约剩 {int(round(remain / 60))} 分钟"
+
+    def _on_scan_stats(self, groups, extra, reclaim):
+        """扫描中的实时重复统计：把"看不见的等待"变成"能看见的进展"。"""
+        self._live_groups = groups
+        if groups > 0:
+            self._empty_hint.setText(
+                f"已发现 {groups} 组重复 · {extra} 个冗余文件 · "
+                f"约可释放 {format_file_size(reclaim)}")
+        else:
+            self._empty_hint.setText(
+                "正在遍历文件并比对内容，暂未发现重复；结果会在完成后显示在这里。")
 
     # --------------------------------------------------------- 文件属性详情
 
@@ -922,11 +1013,13 @@ class ScanPage(DropPathsMixin, QWidget):
             return
         if self._thread.is_paused:
             self._thread.resume()
-            self.btn_pause.setText("⏸️ 暂停")
+            self.btn_pause.setText("暂停")
+            bind_icon(self.btn_pause, "pause")
             self.progress.set_paused(False)
         else:
             self._thread.pause()
-            self.btn_pause.setText("▶️ 继续")
+            self.btn_pause.setText("继续")
+            bind_icon(self.btn_pause, "play")
             self.progress.set_paused(True)
 
     def _stop_scan(self):
@@ -972,6 +1065,12 @@ class ScanPage(DropPathsMixin, QWidget):
         self.preview_panel.load_groups(order)
 
         status = f"扫描完成：{result.total_files} 个文件 · 重复组 {groups} · 耗时 {elapsed:.1f}s"
+        # 预过滤会压缩候选数：把"收集 → 候选"和缓存复用一并说清，避免用户以为文件丢了
+        if getattr(result, "collected_files", 0) > result.total_files:
+            status = (f"扫描完成：收集 {result.collected_files} 个 → 候选 {result.total_files} 个"
+                      f" · 重复组 {groups} · 耗时 {elapsed:.1f}s")
+        if getattr(result, "cached_files", 0):
+            status += f" · 缓存复用 {result.cached_files}"
         if result.release_size:
             status += f" · 可释放 {format_file_size(result.release_size)}"
         if result.stopped:
@@ -983,6 +1082,7 @@ class ScanPage(DropPathsMixin, QWidget):
                 (p, details.get(p, "原因未知")) for p in result.unreadable_files]
         self._scan_summary = status
         self.progress.set_value(100 if not result.stopped else self.progress.value)
+        self.progress.set_right_text("")
         self.status_label.setText("就绪")
 
         # 主次分层：有结果 → 撤掉空状态引导，结果区整体淡入；可释放空间数字滚动
@@ -1035,18 +1135,21 @@ class ScanPage(DropPathsMixin, QWidget):
         if scanning:
             # 扫描中：按钮文案改为"扫描中" + 旋转动画指示器（进度条的有效补充可视化）
             self._scan_frame_i = 0
-            self.btn_scan.setText(f"🔍 扫描中 {self._scan_frames[0]}")
+            self.btn_scan.setText(f"扫描中 {self._scan_frames[0]}")
+            bind_icon(self.btn_scan, "refresh")
             self._scan_timer.start()
         else:
             self._scan_timer.stop()
-            self.btn_scan.setText("🚀 开始扫描")
-            self.btn_pause.setText("⏸️ 暂停")
+            self.btn_scan.setText("开始扫描")
+            bind_icon(self.btn_scan, "play")
+            self.btn_pause.setText("暂停")
+            bind_icon(self.btn_pause, "pause")
             self.progress.set_paused(False)
 
     def _on_scan_anim_tick(self):
         """扫描中按钮旋转指示器帧动画。"""
         self._scan_frame_i = (self._scan_frame_i + 1) % len(self._scan_frames)
-        self.btn_scan.setText(f"🔍 扫描中 {self._scan_frames[self._scan_frame_i]}")
+        self.btn_scan.setText(f"扫描中 {self._scan_frames[self._scan_frame_i]}")
 
     def _set_result_actions(self, enabled: bool):
         for b in (self.btn_select_all, self.btn_invert, self.btn_strategy,
@@ -1201,7 +1304,7 @@ class ScanPage(DropPathsMixin, QWidget):
         return list(checked or sel)
 
     def _on_compare_metadata(self, paths=None):
-        """🔍 对比元数据：小窗口快速粗筛（详细版走“详细对比（MediaInfo）”）。
+        """对比元数据：小窗口快速粗筛（详细版走“详细对比（MediaInfo）”）。
 
         文件来源优先级：
         1. 显式传入（鼠标手势"对比元数据"携带所在组全部文件）；
@@ -1281,13 +1384,16 @@ class ScanPage(DropPathsMixin, QWidget):
         self._do_delete(paths, method)
 
     def _confirm_delete(self, count, size, groups, method):
-        """删除确认对话框：带“不再提示”选框；该方式曾勾选过不再提示则直接放行。
+        """删除确认对话框：两种方式（回收站/永久）都带"不再提示"，状态存 config。
 
         method: "recycle"（到回收站，可撤销）或 "permanent"（永久删除，不可恢复）。
         返回 True 表示用户确认继续（或已免确认）。
+
+        免确认开关放 config["ASK_BEFORE_DELETE"]（不是 sqlite settings）：设置页的
+        「恢复默认设置」会整份重置 config，开关能被自然覆盖回来；存 sqlite 的话这个
+        开关就是单向门——勾一次以后永远零确认，连恢复默认都够不到。
         """
-        key = f"suppress_confirm_{method}"
-        if get_setting(key, False):
+        if not config.load().get("ASK_BEFORE_DELETE", True):
             return True
         if method == "permanent":
             text = (f"将永久删除 {count} 个文件（约 {format_file_size(size)}），"
@@ -1302,11 +1408,12 @@ class ScanPage(DropPathsMixin, QWidget):
         box.setText(text)
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
-        box.setCheckBox(QCheckBox("不再提示（下次直接删除，不再询问）", box))
+        chk = QCheckBox("不再提示（以后删除直接执行，可在设置页「恢复默认设置」恢复）", box)
+        box.setCheckBox(chk)
         ret = box.exec()
         if ret == QMessageBox.StandardButton.Yes:
-            if box.checkBox().isChecked():
-                set_setting(key, True)
+            if chk.isChecked():
+                config.update(ASK_BEFORE_DELETE=False)
             return True
         return False
 
@@ -1351,6 +1458,14 @@ class ScanPage(DropPathsMixin, QWidget):
             self._refresh_result_status()
             return
 
+        # 回收站删除：send2trash 缺失时要说清楚，而不是抛 ImportError 到槽函数里静默失败
+        if not deps.HAS_SEND2TRASH:
+            QMessageBox.warning(
+                self, "无法删除到回收站",
+                "缺少 send2trash 组件，回收站删除不可用。\n"
+                "可在设置页改用「永久删除」，或安装 send2trash 后重试。")
+            return
+
         sizes = {p: get_file_size_safe(p) for p in existing}
         _, moved, errors = move_to_recycle(existing)
         if moved:
@@ -1362,11 +1477,15 @@ class ScanPage(DropPathsMixin, QWidget):
             })
             self.result_tree.mark_deleted(moved, tip="已删除到回收站（可用撤销恢复）")
         if errors:
-            # 失败项绝不直接删除：保留在树中，明确告知原因
+            # 失败项绝不直接删除：保留在树中，明确告知原因。
+            # 注意部分成功的情况：moved 可能非空，不能笼统说"未删除任何文件"。
             detail = "\n".join(f"  {p}：{err}" for p, err in errors[:5])
-            QMessageBox.warning(
-                self, "删除失败",
-                f"{len(errors)} 个文件未能移入回收站，未删除任何文件：\n{detail}")
+            if moved:
+                head = (f"{len(errors)} 个文件未能移入回收站"
+                        f"（另有 {len(moved)} 个已成功删除到回收站，可用撤销恢复）")
+            else:
+                head = f"{len(errors)} 个文件未能移入回收站，未删除任何文件"
+            QMessageBox.warning(self, "删除失败", f"{head}：\n{detail}")
         elif moved:
             Toast.popup(self, f"已删除 {len(moved)} 个文件到回收站", "success")
         self._trim_undo()
@@ -1386,9 +1505,27 @@ class ScanPage(DropPathsMixin, QWidget):
                 self.result_tree.mark_restored(restored)
             failed = [p for p in entry["paths"] if p not in restored]
             if failed:
+                # 失败项**回栈**：原来先 pop 再还原，失败项从此没有任何入口，
+                # 用户只能在资源管理器里自己翻回收站。留在栈里才能再点一次撤销。
+                keep = [(p, s) for p, s in zip(entry["paths"], entry["sizes"]) if p not in restored]
+                self._undo_stack.append({
+                    "type": "trash",
+                    "paths": [p for p, _ in keep],
+                    "sizes": [s for _, s in keep],
+                })
+                extra = ""
+                if not restored:
+                    # 本机常见情况：安全策略/防护软件拦下了对 $Recycle.Bin 内文件的
+                    # 移动与删除（实测 WinError 5），这类拦截不是本程序权限能绕过的
+                    extra = ("\n\n如果每次都失败，说明系统或安全软件禁止程序从回收站还原文件："
+                             "请打开回收站，右键这些文件选“还原”。")
                 QMessageBox.warning(
                     self, "撤销失败",
-                    f"{len(failed)} 个文件未能从回收站还原：\n" + "\n".join(failed[:5]))
+                    f"{len(failed)} 个文件未能从回收站还原：\n"
+                    + "\n".join(failed[:5])
+                    + (f"\n…共 {len(failed)} 个" if len(failed) > 5 else "")
+                    + extra
+                    + "\n\n（失败项已保留在撤销记录里，可稍后再试）")
             else:
                 Toast.popup(self, f"已撤销 {len(restored)} 个文件", "success")
         else:  # move
@@ -1402,7 +1539,15 @@ class ScanPage(DropPathsMixin, QWidget):
             if restored:
                 self.result_tree.mark_restored(restored)
             if len(restored) < len(entry["paths"]):
-                QMessageBox.warning(self, "撤销失败", "部分文件未能移回原位置。")
+                keep = [(p, d) for p, d in zip(entry["paths"], entry["dest_paths"])
+                        if p not in restored]
+                self._undo_stack.append({
+                    "type": "move",
+                    "paths": [p for p, _ in keep],
+                    "dest_paths": [d for _, d in keep],
+                })
+                QMessageBox.warning(self, "撤销失败",
+                                    "部分文件未能移回原位置。\n（失败项已保留在撤销记录里，可稍后再试）")
 
         self._refresh_result_status()
 
@@ -1555,6 +1700,9 @@ class ScanPage(DropPathsMixin, QWidget):
         keys = [k for k, _ in self.result_tree.preview_groups()]
         self.result_tree.clear_result()
         self.preview_panel.remove_groups(keys)
+        # 撤销栈一并清空：结果行已经没了，留着"可撤销"状态会让按钮亮着，
+        # 点下去虽然改不回界面，却会真的把文件从回收站还原/从目标目录移回来。
+        self._undo_stack.clear()
         self._scan_summary = ""
         self._set_result_actions(False)
         self._stop_release_countup()

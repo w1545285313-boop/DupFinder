@@ -77,8 +77,11 @@ class _NavDelegate(QStyledItemDelegate):
             font = QFont(opt.font)
             font.setBold(current)
             painter.setFont(font)
+            # 选中项文字用主文字色（不是主色 Highlight）：主色字压 20% 主色蒙层
+            # 实测只有 2.68:1，远低于 4.5:1；改用正文色 + 加粗，选中感由左侧蒙层承担，
+            # 这也是 Win11 导航视图的做法（tinted 底 + 常规字色 + 强调条）
             painter.setPen(pal.color(
-                QPalette.ColorRole.Highlight if current
+                QPalette.ColorRole.WindowText if current
                 else QPalette.ColorRole.PlaceholderText))
             tx = icon_rect.right() + self.GAP
             avail = rect.right() - tx - self.PAD_X

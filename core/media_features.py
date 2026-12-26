@@ -20,7 +20,9 @@ from collections import OrderedDict
 from PIL import Image
 
 from core import deps
-from core.ffmpeg import find_tool, GPU_INFO, ENABLE_GPU, _extract_frame, _get_video_duration
+from core.ffmpeg import (
+    find_tool, get_gpu_info, ENABLE_GPU, _extract_frame, _get_video_duration,
+)
 from core.fileutils import (
     IMAGE_EXTS, VIDEO_EXTS, MD5_CHUNK_SIZE, FILE_ACCESS_TIMEOUT,
     get_file_size_safe, resize_video_frame,
@@ -47,9 +49,8 @@ def _tool_available(name):
 def _imread(path, flags=None):
     """cv2.imread 的 Unicode 路径版。
 
-    Windows 上 cv2.imread / cv2.VideoCapture 走的是 ANSI 文件 API，
-    遇到中文路径直接返回 None（且不报错），表现为"中文目录里的图片一个都查不出来"。
-    改成 np.fromfile 读字节 + imdecode 解码，绕开 ANSI 限制。
+    Windows 上 cv2.imread 走 ANSI 文件 API，遇到中文路径直接返回 None（不报错），
+    表现为"中文目录里的图片一张都查不出来"。改成 np.fromfile 读字节 + imdecode 解码。
     """
     try:
         import numpy as _np
@@ -65,6 +66,7 @@ def _imread(path, flags=None):
         return None
 
 
+
 class FeatureExtractor:
     """文件特征提取与查重 key 计算（线程安全：key 计算互斥写缓存）。"""
 
@@ -72,9 +74,6 @@ class FeatureExtractor:
         self.feature_cache = feature_cache if feature_cache is not None else OrderedDict()
         self.feature_cache_max = feature_cache_max
         self.lock = lock if lock is not None else threading.Lock()
-
-        # 文件大小缓存
-        self.file_size_cache = {}
 
         # 深度学习模型惰性加载（用于特征提取）
         # 聚类线程池会并发调用本方法，模型加载必须串行，否则 TF/Keras 可能重复建图或崩溃
@@ -91,14 +90,6 @@ class FeatureExtractor:
         self._clip_processor = None
 
     # ------------------------------------------------------------------ 通用
-
-    def _get_cached_size(self, path):
-        """获取文件大小（带缓存）"""
-        if path in self.file_size_cache:
-            return self.file_size_cache[path]
-        size = get_file_size_safe(path)
-        self.file_size_cache[path] = size
-        return size
 
     def _get_md5(self, path):
         # 全文件流式哈希：分块读取直至 EOF，保证对大文件也精确判重
@@ -490,7 +481,7 @@ class FeatureExtractor:
                 find_tool("ffprobe"), "-v", "quiet", "-print_format", "json",
                 "-show_streams", "-select_streams", "v:0", path
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10, **kwargs)
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, **kwargs)
             if result.returncode != 0:
                 return None
             data = json.loads(result.stdout)
@@ -647,7 +638,7 @@ class FeatureExtractor:
                 find_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
                 "-of", "default=noprint_wrappers=1:nokey=1", path
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=10, **kwargs)
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, **kwargs)
             output = res.stdout.strip()
             if not output or output.upper() == "N/A":
                 return None
@@ -664,7 +655,7 @@ class FeatureExtractor:
                 kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
             res = subprocess.run(
                 [find_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                capture_output=True, text=True, timeout=FILE_ACCESS_TIMEOUT, **kwargs
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=FILE_ACCESS_TIMEOUT, **kwargs
             )
             if res.returncode != 0:
                 return 0.0
@@ -707,7 +698,7 @@ class FeatureExtractor:
         if not deps.HAS_IMAGEHASH or deps.imagehash is None:
             return None
         # 启用 GPU 且检测到硬解时，优先 ffmpeg 硬解抽中间帧（卸CPU压力）
-        if ENABLE_GPU and GPU_INFO.get("available"):
+        if ENABLE_GPU and get_gpu_info().get("available"):
             pil_img = self._gpu_mid_frame(path)
             if pil_img is not None:
                 return str(deps.imagehash.phash(pil_img))
@@ -1173,7 +1164,9 @@ class FeatureExtractor:
             if path in self.feature_cache and mode in self.feature_cache[path]:
                 return self.feature_cache[path][mode]
         try:
-            if not os.path.exists(path) or os.path.isdir(path):
+            # 一次 stat 判"存在且是普通文件"：原来 os.path.exists + os.path.isdir
+            # 是两次 syscall，每文件都多一次
+            if not os.path.isfile(path):
                 return None
 
             ext = os.path.splitext(path)[1].lower()

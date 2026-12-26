@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QDialog, QPushButton, QHBoxLayout, QSizeGrip,
 )
 
+from ..icons import icon as _icon
 from ..motion import FAST_MS, fade_in
 from ..utils import load_preview_qimage
 from .scroll_fade import ScrollFade
@@ -122,7 +123,7 @@ class ThumbCell(QFrame):
         self._highlight = 0.0
         self._selected = False
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(140)
+        self._anim.setDuration(FAST_MS)
         self._anim.valueChanged.connect(self._on_anim)
         self.setToolTip(path)
 
@@ -249,7 +250,9 @@ class LargePreviewDialog(QDialog):
         self._lbl_index = QLabel()
         self._lbl_index.setProperty("role", "caption")
         head.addWidget(self._lbl_index, 0)
-        btn_close = QPushButton("✕")
+        btn_close = QPushButton()
+        bind_icon(btn_close, "close")
+        btn_close.setIconSize(QSize(14, 14))
         btn_close.setObjectName("PreviewClose")
         btn_close.setFixedSize(28, 28)
         btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -277,12 +280,14 @@ class LargePreviewDialog(QDialog):
         # ---- 底部：上一张 / 下一张 + 右下角缩放手柄 ----
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        self._btn_prev = QPushButton("◀ 上一张")
+        self._btn_prev = QPushButton("上一张")
+        bind_icon(self._btn_prev, "arrow-left")
         self._btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_prev.clicked.connect(self._go_prev)
         bar.addWidget(self._btn_prev)
         bar.addStretch(1)
-        self._btn_next = QPushButton("下一张 ▶")
+        self._btn_next = QPushButton("下一张")
+        bind_icon(self._btn_next, "arrow-right")
         self._btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_next.clicked.connect(self._go_next)
         bar.addWidget(self._btn_next)

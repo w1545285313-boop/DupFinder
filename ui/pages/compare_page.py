@@ -18,6 +18,7 @@ from core import config
 from core.fileutils import format_file_size
 from core.export import export_result
 from workers.compare_worker import CompareWorkerThread
+from ..icons import bind_icon, icon
 from ..widgets.gradient_progressbar import GradientProgressBar
 from ..widgets.toast import Toast
 from ..widgets.drop_support import DropPathsMixin
@@ -52,20 +53,21 @@ class ComparePage(DropPathsMixin, QWidget):
         lay.setSpacing(8)
 
         # ---- 文件夹选择 ----
-        group = QGroupBox("📁 选择对比文件夹")
+        group = QGroupBox("选择对比文件夹")
         gl = QVBoxLayout(group)
         gl.setSpacing(6)
 
         row1 = QHBoxLayout()
         self.folder1_edit = QLineEdit()
         self.folder1_edit.setPlaceholderText("左文件夹（基准）…")
-        self.btn_folder1 = QPushButton("📂 选择")
+        self.btn_folder1 = QPushButton("选择")
         self.btn_folder1.clicked.connect(lambda: self._pick_folder(self.folder1_edit))
         row1.addWidget(self.folder1_edit, 1)
         row1.addWidget(self.btn_folder1)
 
         swap_row = QHBoxLayout()
-        self.btn_swap = QPushButton("⇅ 交换左右")
+        self.btn_swap = QPushButton("交换左右")
+        bind_icon(self.btn_swap, "swap")
         self.btn_swap.clicked.connect(self._swap_folders)
         swap_row.addStretch(1)
         swap_row.addWidget(self.btn_swap)
@@ -73,7 +75,7 @@ class ComparePage(DropPathsMixin, QWidget):
         row2 = QHBoxLayout()
         self.folder2_edit = QLineEdit()
         self.folder2_edit.setPlaceholderText("右文件夹（对比）…")
-        self.btn_folder2 = QPushButton("📂 选择")
+        self.btn_folder2 = QPushButton("选择")
         self.btn_folder2.clicked.connect(lambda: self._pick_folder(self.folder2_edit))
         row2.addWidget(self.folder2_edit, 1)
         row2.addWidget(self.btn_folder2)
@@ -83,10 +85,12 @@ class ComparePage(DropPathsMixin, QWidget):
         gl.addLayout(row2)
 
         ctrl_row = QHBoxLayout()
-        self.btn_compare = QPushButton("🚀 开始对比")
+        self.btn_compare = QPushButton("开始对比")
         self.btn_compare.setProperty("role", "primary")
+        bind_icon(self.btn_compare, "compare")
         self.btn_compare.clicked.connect(self._start_compare)
-        self.btn_export = QPushButton("💾 导出结果")
+        self.btn_export = QPushButton("导出结果")
+        bind_icon(self.btn_export, "export")
         self.btn_export.clicked.connect(self._export_result)
         self.btn_export.setEnabled(False)
         ctrl_row.addWidget(self.btn_compare)
@@ -96,7 +100,7 @@ class ComparePage(DropPathsMixin, QWidget):
         lay.addWidget(group)
 
         # ---- 进度 ----
-        self.progress = GradientProgressBar(height=10)
+        self.progress = GradientProgressBar()
         lay.addWidget(self.progress)
         self.status_label = QLabel("就绪")
         self.status_label.setProperty("role", "caption")
@@ -104,11 +108,11 @@ class ComparePage(DropPathsMixin, QWidget):
 
         # ---- 结果树（与空状态互斥：无结果时显示引导）----
         self._empty = EmptyState(
-            "📁", "把两个文件夹放进来开始对比",
+            "compare", "把两个文件夹放进来开始对比",
             "把文件夹拖进本页会自动填入左右两栏；对比完成后，这里按"
             "「仅在左 / 仅在右 / 同名不同大小 / 完全相同」四类展示结果。")
-        self._empty.add_action("📂 选择左文件夹", lambda: self._pick_folder(self.folder1_edit), True)
-        self._empty.add_action("📂 选择右文件夹", lambda: self._pick_folder(self.folder2_edit))
+        self._empty.add_action("选择左文件夹", lambda: self._pick_folder(self.folder1_edit), True)
+        self._empty.add_action("选择右文件夹", lambda: self._pick_folder(self.folder2_edit))
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["相对路径", "说明", "大小"])
         self.tree.setColumnWidth(0, 380)
@@ -207,15 +211,15 @@ class ComparePage(DropPathsMixin, QWidget):
                 top.addChild(child)
             self.tree.addTopLevelItem(top)
 
-        add_group("🟦 仅在左侧", only_in1,
+        add_group("仅在左侧", only_in1,
                   lambda r: ("仅左侧", format_file_size(self._safe_size(r[1]))))
-        add_group("🟧 仅在右侧", only_in2,
+        add_group("仅在右侧", only_in2,
                   lambda r: ("仅右侧", format_file_size(self._safe_size(r[1]))))
-        add_group("🟨 同名但大小不同", common_diff,
+        add_group("同名但大小不同", common_diff,
                   lambda r: ("左右大小不同",
                              f"{format_file_size(self._safe_size(r[1]))} / "
                              f"{format_file_size(self._safe_size(r[2]))}"))
-        add_group("🟩 同名且大小相同", common_same,
+        add_group("同名且大小相同", common_same,
                   lambda r: ("完全相同", format_file_size(self._safe_size(r[1]))))
 
         self.status_label.setText(
@@ -244,7 +248,7 @@ class ComparePage(DropPathsMixin, QWidget):
                 try:
                     is_running = self._thread.isRunning()
                 except RuntimeError:
-                    # deleteLater 已删 C++ 对象，属性仍悬挂 → 视为已停
+                    # deleteLater 已删 C++ 对象，属性仍悬挂 视为已停
                     is_running = False
                 if is_running:
                     self._thread.stop()

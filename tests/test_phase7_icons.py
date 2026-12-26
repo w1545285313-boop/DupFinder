@@ -2,7 +2,7 @@
 """阶段7 无头冒烟：图标美化（SVG 图标集 + 主题着色 + 侧边栏联动）。
 
 覆盖：
-- 全部 _EMOJI 名称 + result/app 都有可用的 SVG（含别名解析）；
+- 全部 icons._ICON_NAMES 名称 + result/app 都有可用的 SVG（含别名解析）；
 - icon() 返回有效 QIcon，且着色色变化时返回新缓存实例；
 - 着色像素校验：主题色真正渲染进位图；
 - 主窗口 set_theme/_toggle_theme 同步图标着色不崩溃。
@@ -37,8 +37,8 @@ def check(name, cond, extra=""):
 
 
 def _svg_names():
-    """所有应存在 SVG 的图标名：emoji 表 + result + app。"""
-    names = set(icons._EMOJI)
+    """所有应存在 SVG 的图标名：全量名称清单 + result + app。"""
+    names = set(icons._ICON_NAMES)
     names.update(("result", "app"))
     return names
 

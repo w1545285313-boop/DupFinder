@@ -197,6 +197,7 @@ def main():
     # ================= SettingsPage =================
     print("\n[SettingsPage 设置]")
     sp = win._pages["settings"]
+    sp.ensure_ready()   # 分组是分批建的，测试要同步拿控件
     check("主题组合框载入", sp.theme_combo.currentData() == cfg["THEME"],
           f"{sp.theme_combo.currentData()} vs {cfg['THEME']}")
     check("线程数载入", sp.threads_spin.value() == 4, f"{sp.threads_spin.value()}")

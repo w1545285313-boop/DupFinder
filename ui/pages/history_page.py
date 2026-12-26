@@ -91,18 +91,18 @@ class HistoryPage(QWidget):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(8)
 
-        title = QLabel("🕘 扫描历史")
+        title = QLabel("扫描历史")
         title.setProperty("role", "title")
         lay.addWidget(title)
 
         bar = QHBoxLayout()
-        self.btn_refresh = QPushButton("🔄 刷新")
+        self.btn_refresh = QPushButton("刷新")
         self.btn_refresh.clicked.connect(self.refresh)
-        self.btn_rescan = QPushButton("🚀 重新扫描")
+        self.btn_rescan = QPushButton("重新扫描")
         self.btn_rescan.setProperty("role", "primary")
         self.btn_rescan.clicked.connect(self._rescan_selected)
         self.btn_rescan.setEnabled(False)
-        self.btn_clear = QPushButton("🗑️ 清空历史")
+        self.btn_clear = QPushButton("清空历史")
         self.btn_clear.setProperty("role", "danger")
         self.btn_clear.clicked.connect(self._clear_history)
         bar.addWidget(self.btn_refresh)
@@ -133,10 +133,10 @@ class HistoryPage(QWidget):
 
         # 无记录时用引导式空状态替代空列表（与分栏互斥）
         self._empty = EmptyState(
-            "🕘", "还没有扫描记录",
+            "history", "还没有扫描记录",
             "每次扫描完成后会自动记录时间、文件数、重复组与可释放空间，"
             "方便回头对比，也可一键重新扫描。")
-        self._empty.add_action("🔍 去扫描一次", self._go_scan, True)
+        self._empty.add_action("去扫描一次", self._go_scan, True)
         lay.addWidget(self._empty, 1)
         self._show_empty(True)
 

@@ -25,7 +25,7 @@ class MetaPage(DropPathsMixin, QWidget):
 
         head = QHBoxLayout()
         head.setSpacing(8)
-        title = QLabel("🧾 元数据")
+        title = QLabel("元数据")
         title.setProperty("role", "title")
         head.addWidget(title)
         self._count = QLabel("")

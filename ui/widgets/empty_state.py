@@ -7,6 +7,7 @@
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from ..icons import icon as _icon
 from .spinner import Spinner
 
 
@@ -34,9 +35,14 @@ class EmptyState(QFrame):
         root.setSpacing(8)
         root.addStretch(1)
 
-        self._icon = QLabel(icon)
+        # 图标：优先按 SVG 名称渲染成位图（单色、随主题着色、跨字体一致）；
+        # 传进来的若不是图标名（含非 ASCII 字符，比如老调用点的 emoji），退回文字显示，
+        # 保证既有调用点不会因为改签名而崩。
+        self._icon_name = icon
+        self._icon = QLabel()
         self._icon.setProperty("role", "empty_icon")
         self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._apply_icon()
         root.addWidget(self._icon)
 
         # 加载形态的转圈：与图标互斥，仅 set_loading(True) 时显示并走帧
@@ -66,6 +72,20 @@ class EmptyState(QFrame):
         wrap.addStretch(1)
         root.addLayout(wrap)
         root.addStretch(2)
+
+    def _apply_icon(self):
+        """把图标名渲染成 56px 位图；不是合法图标名时退回纯文字。"""
+        name = self._icon_name or ""
+        if name and name.isascii():
+            pm = _icon(name).pixmap(56, 56)
+            if not pm.isNull():
+                self._icon.setPixmap(pm)
+                return
+        self._icon.setText(name)
+
+    def retint(self):
+        """主题切换后重取图标（56px 位图里烘焙的是旧主题色，不重取就留旧色）。"""
+        self._apply_icon()
 
     def add_action(self, text: str, callback, primary: bool = False) -> QPushButton:
         """添加一个操作按钮（primary=True 用主色，一屏最多一个）。"""

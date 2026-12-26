@@ -21,6 +21,7 @@ from core.media_info import MediaInfoAnalyzer
 from core.ffmpeg import get_video_info
 from core.fileutils import IMAGE_EXTS, VIDEO_EXTS
 
+from ..icons import icon
 from .scroll_fade import ScrollFade
 
 logger = logging.getLogger("dupfinder")
@@ -191,7 +192,10 @@ class PropertyPanel(QFrame):
 
         head = QHBoxLayout()
         head.setSpacing(6)
-        self._title = QLabel("📄 文件属性")
+        self._icon = QLabel()
+        self._icon.setPixmap(icon("file-info").pixmap(14, 14))
+        head.addWidget(self._icon)
+        self._title = QLabel("文件属性")
         self._title.setProperty("role", "caption")
         head.addWidget(self._title)
         head.addStretch(1)
@@ -231,6 +235,10 @@ class PropertyPanel(QFrame):
         self._apply.connect(self.show_props)
 
     # ---------------------------------------------------------- 状态
+
+    def retint(self):
+        """主题切换后重取标题图标（位图里烘焙的是旧主题色）。"""
+        self._icon.setPixmap(icon("file-info").pixmap(14, 14))
 
     def _wipe_rows(self):
         self._clear_ph_stretch()

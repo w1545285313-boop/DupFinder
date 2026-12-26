@@ -90,8 +90,15 @@ def save_scan_history(record):
             logger.warning("扫描历史文件过大，将只保留最近3条记录")
             history = history[-3:]
 
-        with open(history_file, 'w', encoding='utf-8') as f:
+        # 原子写：先写同目录临时文件再 os.replace 顶替。
+        # 原来是 open('w') 直接截断再 json.dump——写到一半断电/崩溃就留下半个 JSON，
+        # 下次启动整份历史读不出来（except 里只记日志，用户看到的是历史全空）。
+        tmp_file = history_file + ".tmp"
+        with open(tmp_file, 'w', encoding='utf-8') as f:
             json.dump(history, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_file, history_file)
         logger.info(f"保存扫描历史成功：{record.get('time')}")
     except Exception as e:
         logger.error(f"保存扫描历史失败：{e}", exc_info=True)

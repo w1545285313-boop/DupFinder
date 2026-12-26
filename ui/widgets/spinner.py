@@ -10,7 +10,10 @@ from PyQt6.QtWidgets import QWidget
 
 _SEGMENTS = 8          # 弧段数
 _TICK_MS = 70          # 每帧间隔
-_STEP_DEG = 12         # 每帧旋转角度
+# 每帧旋转角度：**必须为负**。QPainter.drawArc 的角度按数学正方向解释——
+# 0° 在 3 点钟、正角度逆时针，所以角度递增在屏幕上是**逆时针转**（看着像倒转）。
+# 取负值才会让亮段（拖尾头）顺时针推进，与系统/绝大多数加载动画一致。
+_STEP_DEG = -12
 
 
 class Spinner(QWidget):

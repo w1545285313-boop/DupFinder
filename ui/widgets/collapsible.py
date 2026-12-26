@@ -7,6 +7,7 @@
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QFrame, QWidget, QVBoxLayout, QHBoxLayout, QLabel
 
+from ..icons import icon as _icon
 from ..motion import (
     BASE_MS, EASE_ENTER, EASE_EXIT, UNLIMITED_HEIGHT, animate_max_height,
 )
@@ -35,12 +36,13 @@ class CollapsibleSection(QFrame):
 
     toggled = pyqtSignal(bool)  # 参数：是否已收起
 
-    def __init__(self, title: str, icon: str = "", *, collapsed: bool = False,
+    def __init__(self, title: str, icon_name: str = "", *, collapsed: bool = False,
                  summary: str = "", parent=None):
         super().__init__(parent)
         self.setObjectName("Section")
         self._collapsed = bool(collapsed)
         self._anim = None
+        self._icon_name = str(icon_name or "")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -51,8 +53,11 @@ class CollapsibleSection(QFrame):
         hl = QHBoxLayout(self._header)
         hl.setContentsMargins(8, 7, 8, 7)
         hl.setSpacing(6)
-        self._icon = QLabel(icon)
+        self._icon = QLabel()
         self._icon.setProperty("role", "section_icon")
+        self._set_icon(self._icon_name)
+        # 不传图标时不占位：此前传空串仍会留下一个 QLabel 的间距，标题左边空一小块
+        self._icon.setVisible(bool(self._icon_name))
         hl.addWidget(self._icon)
         self._title = QLabel(title)
         self._title.setProperty("role", "section_title")
@@ -78,6 +83,27 @@ class CollapsibleSection(QFrame):
         self._apply_state(self._collapsed, animate=False)
 
     # ---------------------------------------------------------- 对外
+
+    def _set_icon(self, name: str):
+        """名字→当前主题色 pixmap；空名字清空（不留占位）。"""
+        if not name:
+            self._icon.clear()
+            return
+        self._icon.setPixmap(_icon(name).pixmap(15, 15))
+
+    def retint(self):
+        """主题切换后重取图标（图标工厂的着色色是全局的）。"""
+        self._set_icon(self._icon_name)
+        self._set_arrow()
+
+    def _set_arrow(self):
+        """收起/展开箭头：用 SVG 描边箭头，不再用 ▸/▾ 字符。
+
+        字符箭头在不同字体下基线/宽度不同，且不吃主题着色色（要么纯黑要么纯白），
+        深色主题下几乎看不见。12×12 取 chevron，跟其他图标同一套着色管线。
+        """
+        name = "chevron-right" if self._collapsed else "chevron-down"
+        self._arrow.setPixmap(_icon(name).pixmap(12, 12))
 
     def content_layout(self) -> QVBoxLayout:
         """正文布局：调用方把控件/子布局加到这里。"""
@@ -112,7 +138,7 @@ class CollapsibleSection(QFrame):
     def _apply_state(self, collapsed: bool, animate: bool):
         self._stop_anim()
         self._collapsed = collapsed
-        self._arrow.setText("▸" if collapsed else "▾")
+        self._set_arrow()
 
         if not animate:
             self._body.setMaximumHeight(0 if collapsed else UNLIMITED_HEIGHT)

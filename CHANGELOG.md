@@ -1,5 +1,35 @@
 # 更新日志
 
+## v2.2 — 2026-12-26
+
+（对应内部构建 dist_v85）
+
+### 修复（影响查重结果）
+
+- **文件数 > 100 时，相似类查重会静默丢掉大小不同的相似图**
+  `SIZE_FILTER_MODES` 原来包含 pHash / dHash / 直方图 / ORB / SIFT / deep / `image_hash` 等相似模式，`run()` 在文件数 >100 时按"存在同大小文件"预过滤 —— 压缩过、缩放过的相似图大小不同，会被直接筛掉、根本不进判重。现在只对字节精确模式（`image_md5`、`video_md5`）做大小预过滤。
+
+- **`image_hash`（aHash）被当成字节精确模式，aHash 相同的图会被拆散**
+  `EXACT_CONTENT_MODES` 误包含 `image_hash`（感知哈希），组内头尾 4KB 字节校验把 aHash 相同但字节不同的图判成"缓存错误命中"，拆组并删缓存行。现在只对 `image_md5`、`video_md5` 做组内校验。
+
+- **`SKIP_PATHS` 裸前缀匹配误跳过同前缀目录**
+  `C:\Windows.old`、`C:\Windows10备份`、`C:\Program Files备份` 会被当成 `C:\Windows` / `C:\Program Files` 整目录静默跳过。改为按目录边界匹配（`_under_any`）。
+
+- **外部命令输出按 GBK 解码崩溃**
+  ffprobe 输出含非 GBK 字节时，subprocess 读线程抛 `UnicodeDecodeError: 'gbk' codec can't decode byte...`。所有 `text=True` 调用（`core/ffmpeg.py` 4 处、`core/media_features.py` 3 处）改为 `encoding="utf-8", errors="replace"`。
+
+### 行为变更
+
+- **关闭软件即清空查重缓存**
+  `closeEvent` 先停扫描线程并等它退出，再清空 `file_cache` 表并 `VACUUM`（缓存库 21,206 行 / 18.5 MB → 0.03 MB，实测 24 ms）；`settings` 表保留（上次文件夹 / 模式 / 页面）。同一会话内二次扫描仍命中缓存；关闭后下次启动重新计算。`main.py` 在 `app.exec()` 返回后再兜底清一次。
+
+### 其它（v2.1 → v2.2 累计）
+
+- 界面重做：青系主色 + WCAG 对比度修正、新图标体系、折叠分组、按钮按压反馈、渐变进度条、侧栏自适应收窄、Toast；设置页搜索 + 自动保存 + 折叠记忆；会话恢复（上次文件夹 / 模式 / 页面）
+- 扫描：硬链接去重（同 `st_dev` + `st_ino` 只算一个）、视频模式线程数封顶逻辑核数、暂停更及时、增量缓存 WAL + `mtime_ns` + 单事务迁移 + 批量读写、只读文件删除重试、历史与配置原子写入
+- 稳定性：单实例互斥、faulthandler 崩溃日志、GPU 探测改惰性、FFmpeg 超时可配置、缩略图 / 聚类 / 对比线程退出时正确停止
+- 界面左下角版本号改为 `v2.2 · PyQt6`
+
 ## v2.1 — 2026-12-13
 
 ### 修复（影响功能）

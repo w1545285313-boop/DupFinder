@@ -73,7 +73,7 @@ class MediaDetailDialog(QDialog):
         data = self._analyzer.parse_file(self._path)
         if data is None or not data.get("tracks"):
             self.header_label.setText(
-                f"{self._path}\n\n⚠️ 无法解析该文件的媒体信息\n"
+                f"{self._path}\n\n无法解析该文件的媒体信息\n"
                 f"（可能未安装 pymediainfo，或该文件不支持媒体分析）")
             self.btn_close.setFocus()
             return

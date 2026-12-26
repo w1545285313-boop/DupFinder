@@ -24,6 +24,7 @@ from core.export import export_result
 from workers.cluster_worker import ClusterWorkerThread
 from .compare_page import ComparePage
 from ..dialogs.media_detail_dialog import MediaDetailDialog
+from ..icons import bind_icon, icon
 from ..widgets.gradient_progressbar import GradientProgressBar
 from ..widgets.toast import Toast
 from ..widgets.drop_support import DropPathsMixin
@@ -64,14 +65,14 @@ class ClusterPage(DropPathsMixin, QWidget):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(8)
 
-        title = QLabel("🧠 智能工具")
+        title = QLabel("智能工具")
         title.setProperty("role", "title")
         lay.addWidget(title)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_cluster_tab(), "🕵️ 智能聚类")
-        self.tabs.addTab(ComparePage(app_cfg=self._cfg, parent=self), "📁 文件夹对比")
-        self.tabs.addTab(self._build_media_tab(), "🎬 媒体详情")
+        self.tabs.addTab(self._build_cluster_tab(), "智能聚类")
+        self.tabs.addTab(ComparePage(app_cfg=self._cfg, parent=self), "文件夹对比")
+        self.tabs.addTab(self._build_media_tab(), "媒体详情")
         lay.addWidget(self.tabs, 1)
 
     # ---------- 聚类标签 ----------
@@ -83,7 +84,7 @@ class ClusterPage(DropPathsMixin, QWidget):
         lay.setSpacing(8)
 
         # ---- 文件夹 ----
-        group = QGroupBox("📂 聚类文件夹")
+        group = QGroupBox("聚类文件夹")
         gl = QHBoxLayout(group)
         self.folder_edit = QLineEdit()
         self.folder_edit.setPlaceholderText("选择包含图片/视频的文件夹…")
@@ -95,7 +96,7 @@ class ClusterPage(DropPathsMixin, QWidget):
         self.media_combo.setToolTip(
             "聚类对象：视频按 10%/50%/90% 三帧感知哈希拼接比对，"
             "深度特征取中间帧")
-        self.btn_folder = QPushButton("📂 选择")
+        self.btn_folder = QPushButton("选择")
         self.btn_folder.clicked.connect(self._pick_folder)
         gl.addWidget(self.folder_edit, 1)
         gl.addWidget(self.media_combo)
@@ -105,7 +106,7 @@ class ClusterPage(DropPathsMixin, QWidget):
         # ---- 参数 ----
         # 标签窄列右对齐、控件列伸缩：否则四列被平均分配，标签框会被撑到 240px，
         # 读完标签到控件之间空出 100~170px，且左右两半控件宽度不等。
-        param = QGroupBox("🎛️ 聚类参数")
+        param = QGroupBox("聚类参数")
         pl = QGridLayout(param)
         pl.setHorizontalSpacing(8)
         pl.setVerticalSpacing(8)
@@ -168,7 +169,8 @@ class ClusterPage(DropPathsMixin, QWidget):
             "仅层次聚类生效：average 抗噪、single 易串组、complete 更紧、ward 方差最小")
         pl.addWidget(self.linkage_combo, 2, 1)
 
-        self.btn_recommend = QPushButton("✨ 推荐参数（K-distance）")
+        self.btn_recommend = QPushButton("推荐参数（K-distance）")
+        bind_icon(self.btn_recommend, "spark")
         self.btn_recommend.setToolTip(
             "按 K-distance 曲线估算 eps / min_samples；需先完成一次聚类")
         self.btn_recommend.clicked.connect(self._apply_recommended)
@@ -178,13 +180,16 @@ class ClusterPage(DropPathsMixin, QWidget):
 
         # ---- 控制 ----
         ctrl = QHBoxLayout()
-        self.btn_start = QPushButton("🚀 开始聚类")
+        self.btn_start = QPushButton("开始聚类")
         self.btn_start.setProperty("role", "primary")
+        bind_icon(self.btn_start, "cluster")
         self.btn_start.clicked.connect(self._start_cluster)
-        self.btn_stop = QPushButton("⏹️ 停止")
+        self.btn_stop = QPushButton("停止")
+        bind_icon(self.btn_stop, "stop")
         self.btn_stop.clicked.connect(self._stop_cluster)
         self.btn_stop.setEnabled(False)
-        self.btn_export = QPushButton("💾 导出聚类")
+        self.btn_export = QPushButton("导出聚类")
+        bind_icon(self.btn_export, "export")
         self.btn_export.clicked.connect(self._export_cluster)
         self.btn_export.setEnabled(False)
         ctrl.addWidget(self.btn_start)
@@ -193,7 +198,7 @@ class ClusterPage(DropPathsMixin, QWidget):
         ctrl.addStretch(1)
         lay.addLayout(ctrl)
 
-        self.progress = GradientProgressBar(height=10)
+        self.progress = GradientProgressBar()
         lay.addWidget(self.progress)
         self.status_label = QLabel("就绪")
         self.status_label.setProperty("role", "caption")
@@ -202,11 +207,11 @@ class ClusterPage(DropPathsMixin, QWidget):
 
         # ---- 结果树（与空状态互斥）----
         self._empty = EmptyState(
-            "🧠", "把文件夹拖进来开始智能分组",
+            "cluster", "把文件夹拖进来开始智能分组",
             "支持图片与视频；视频会抽取 10%/50%/90% 三帧做指纹，"
             "选好特征与算法后点「开始聚类」，相似文件会按组展示在这里，可一键导出。")
-        self._empty.add_action("📂 选择文件夹", self._pick_folder, True)
-        self._empty.add_action("🚀 开始聚类", self._start_cluster)
+        self._empty.add_action("选择文件夹", self._pick_folder, True)
+        self._empty.add_action("开始聚类", self._start_cluster)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["文件", "完整路径", "大小"])
         self.tree.setColumnWidth(0, 240)
@@ -247,11 +252,11 @@ class ClusterPage(DropPathsMixin, QWidget):
         lay.addWidget(caption)
 
         btn_row = QHBoxLayout()
-        self.btn_add_media = QPushButton("➕ 添加媒体文件")
+        self.btn_add_media = QPushButton("添加媒体文件")
         self.btn_add_media.clicked.connect(self._add_media_files)
-        self.btn_del_media = QPushButton("➖ 移除选中")
+        self.btn_del_media = QPushButton("移除选中")
         self.btn_del_media.clicked.connect(self._remove_media_files)
-        self.btn_view_media = QPushButton("🔍 查看详情")
+        self.btn_view_media = QPushButton("查看详情")
         self.btn_view_media.setProperty("role", "primary")
         self.btn_view_media.clicked.connect(self._view_media_detail)
         self.btn_view_media.setEnabled(False)
@@ -316,7 +321,7 @@ class ClusterPage(DropPathsMixin, QWidget):
         key = self.feature_combo.itemData(index)
         need_tf = dict((k, tf) for _, k, tf in FEATURE_MODES)[key]
         if need_tf and not deps.HAS_TF:
-            self.status_label.setText("⚠️ 该特征需要 TensorFlow，未检测到，功能将不可用。")
+            self.status_label.setText("该特征需要 TensorFlow，未检测到，功能将不可用。")
 
     def _on_alg_changed(self, index):
         # 链接方式仅对层次聚类有意义
@@ -447,7 +452,7 @@ class ClusterPage(DropPathsMixin, QWidget):
                 try:
                     is_running = self._thread.isRunning()
                 except RuntimeError:
-                    # deleteLater 已删 C++ 对象，属性仍悬挂 → 视为已停
+                    # deleteLater 已删 C++ 对象，属性仍悬挂 视为已停
                     is_running = False
                 if is_running:
                     self._thread.stop()
@@ -515,9 +520,9 @@ class ClusterPage(DropPathsMixin, QWidget):
         if not path:
             return
         menu = QMenu(self)
-        act_open = menu.addAction("📂 打开所在文件夹")
-        act_media = menu.addAction("🎬 查看媒体详情")
-        act_copy = menu.addAction("📋 复制路径")
+        act_open = menu.addAction("打开所在文件夹")
+        act_media = menu.addAction("查看媒体详情")
+        act_copy = menu.addAction("复制路径")
         act = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if act is act_open:
             self._open_in_explorer(path)

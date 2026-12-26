@@ -9,11 +9,13 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtWidgets import QGraphicsOpacityEffect
 
-# 时长（毫秒）：微反馈 / 常规过渡 / 强调过渡
-# 三档即可覆盖全部场景；新代码不要再引入 160/240/380 这种中间值。
-FAST_MS = 120
-BASE_MS = 200
-SLOW_MS = 320
+# 时长（毫秒）：唯一来源是 ui/theme/tokens.MOTION，这里只是别名，
+# 避免 tokens 与 motion 各写一套、改一处另一处不同步。
+from .theme.tokens import MOTION
+
+FAST_MS = MOTION["fast"]
+BASE_MS = MOTION["base"]
+SLOW_MS = MOTION["slow"]
 COUNTUP_MS = 520
 
 # 缓动：进入用 OutCubic（先快后慢），退出用 InCubic（先慢后快）

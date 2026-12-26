@@ -106,7 +106,7 @@ class MediaInfoCompareView(QWidget):
 
         # ---- 空状态（拖入引导） ----
         self._empty = EmptyState(
-            "📄", "拖入文件查看元数据",
+            "", "拖入文件查看元数据",
             f"再次拖入会自动左右分屏对比，最多 {MAX_FILES} 个文件；"
             "支持图片、视频、音频与字幕文件。")
         self._empty.add_action("选择文件", self.choose_files, primary=True)

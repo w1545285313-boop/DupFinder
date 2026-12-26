@@ -25,6 +25,7 @@ from PyQt6.QtCore import (
     QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import QColor, QPalette
+from ..theme.tokens import MOTION
 from PyQt6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
     QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget,
@@ -34,6 +35,9 @@ from core.media_info import MediaInfoAnalyzer
 from ..widgets.gradient_progressbar import GradientProgressBar
 from .empty_state import EmptyState
 from .skeleton import SkeletonText
+
+FAST_MS = MOTION["fast"]
+SLOW_MS = MOTION["slow"]
 
 logger = logging.getLogger("dupfinder")
 
@@ -48,17 +52,19 @@ _OK_FG = "#43A047"
 # 相似度百分比 → 颜色（高绿 / 中橙 / 低红，均为明暗主题可读的中明度色）
 _SIM_COLORS = ((90.0, "#43A047"), (70.0, "#FB8C00"), (0.0, _DIFF_FG))
 
-# 轨道类型 → (图标, 中文名)；core.media_info 输出的轨道键为英文
+# 轨道类型 → 中文名；core.media_info 输出的轨道键为英文。
+# 不再带 emoji 图标：富文本里 emoji 走系统的彩色 emoji 字体，与卡片其余单色文字
+# 字重/基线都对不齐，且在缺字形字体版本上会显示成方块。
 _TRACK_META = {
-    "General": ("📦", "常规"),
-    "Video": ("🎬", "视频"),
-    "Audio": ("🎵", "音频"),
-    "Text": ("💬", "字幕"),
-    "Subtitle": ("💬", "字幕"),
-    "Image": ("🖼️", "图像"),
-    "Menu": ("📑", "菜单"),
-    "Chapters": ("🔖", "章节"),
-    "Data": ("💾", "数据"),
+    "General": "常规",
+    "Video": "视频",
+    "Audio": "音频",
+    "Text": "字幕",
+    "Subtitle": "字幕",
+    "Image": "图像",
+    "Menu": "菜单",
+    "Chapters": "章节",
+    "Data": "数据",
 }
 
 # 文本区局部样式：透明底无边框融入卡片；滚动条略加宽便于拖按（颜色由全局主题 QSS 提供）
@@ -183,7 +189,7 @@ class MediaComparePanel(QWidget):
         bottom = QHBoxLayout(bottom_wrap)
         bottom.setContentsMargins(0, 0, 0, 0)
         bottom.setSpacing(8)
-        self._sim_bar = GradientProgressBar(height=14)
+        self._sim_bar = GradientProgressBar()
         bottom.addWidget(self._sim_bar, 1)
         self._sim_label = QLabel("—")
         self._sim_label.setFixedWidth(200)
@@ -194,7 +200,7 @@ class MediaComparePanel(QWidget):
         # 未选文件时整块换成引导空态：否则只剩一行"未选择文件"和一根空进度条，
         # 页面看起来像没做完
         self._empty = EmptyState(
-            "🔎", "还没有选择对比文件",
+            "search", "还没有选择对比文件",
             "在结果列表选中一组重复文件，这里会并排展示它们的元数据，"
             "并高亮出各文件之间不一致的字段。")
         lay.addWidget(self._empty, 1)
@@ -469,13 +475,13 @@ class MediaComparePanel(QWidget):
             if not rows:
                 continue
             shown = True
-            icon, label = _TRACK_META.get(track_type, ("▸", track_type))
+            label = _TRACK_META.get(track_type, track_type)
             mt = 2 if first else 12
             parts.append(
                 f"<div style='margin-top:{mt}px; padding:2px 2px 4px; "
                 f"color:{colors['primary']}; font-weight:bold; font-size:11pt; "
                 f"border-bottom:1px solid {colors['divider']};'>"
-                f"{icon} {esc(label)}</div>")
+                f"{esc(label)}</div>")
             parts.append("<table width='100%' cellpadding='4' cellspacing='0'>")
             zebra = False
             for t, k, v in rows:
@@ -497,7 +503,7 @@ class MediaComparePanel(QWidget):
         if not shown:
             parts.append(
                 f"<div style='padding:18px 6px; color:{colors['ok']};'>"
-                "✓ 与其他文件无差异字段</div>")
+                "与其他文件无差异字段</div>")
         parts.append("</body></html>")
         return "".join(parts)
 
@@ -514,14 +520,14 @@ class MediaComparePanel(QWidget):
             grp = QParallelAnimationGroup(self)
 
             fade = QPropertyAnimation(eff, b"opacity", grp)
-            fade.setDuration(300)
+            fade.setDuration(SLOW_MS)
             fade.setStartValue(0.0)
             fade.setEndValue(1.0)
             fade.setEasingCurve(QEasingCurve.Type.OutCubic)
             grp.addAnimation(fade)
 
             slide = QVariantAnimation(grp)
-            slide.setDuration(300)
+            slide.setDuration(SLOW_MS)
             slide.setStartValue(26.0)
             slide.setEndValue(0.0)
             slide.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -543,7 +549,7 @@ class MediaComparePanel(QWidget):
             eff = QGraphicsOpacityEffect(card)
             card.setGraphicsEffect(eff)
             anim = QPropertyAnimation(eff, b"opacity", self)
-            anim.setDuration(160)
+            anim.setDuration(FAST_MS)
             anim.setStartValue(0.25)
             anim.setEndValue(1.0)
             anim.setEasingCurve(QEasingCurve.Type.OutCubic)

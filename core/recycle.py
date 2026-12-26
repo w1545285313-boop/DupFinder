@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""回收站相关（从 44.py 移植，Windows 仅支持）。
+r"""回收站相关（从 44.py 移植，Windows 仅支持）。
 
 本机（精简版系统）实测 Shell.Application 的 InvokeVerb('还原') 会静默
 无效果（与 DWM 异常同源的环境问题），还原必须改用"直接操作回收站原始
@@ -7,10 +7,14 @@
 \$R<随机名><扩展名>（数据文件）与 \$I<随机名><扩展名>（信息文件，
 UTF-16LE 记录原始完整路径）。解析 \$I 拿到原始路径做精确匹配，再把
 \$R 用 os.replace 原子移回原位置，不依赖任何 Shell 动词。
+
+注：上面用 r 前缀是必须的——普通字符串里 "$Recycle.Bin" 的 \$ 是无效转义，
+Python 3.12 每次编译都会抛 SyntaxWarning: invalid escape sequence '\$'。
 """
 import ctypes
 import logging
 import os
+import stat
 import struct
 import time
 
@@ -176,7 +180,11 @@ def move_to_recycle(paths):
     SHCreateItemFromParsingName 报 E_INVALIDARG(0x80070057)，必须先
     转成 Windows 规范反斜杠再调 Shell API。
     """
-    import send2trash
+    try:
+        import send2trash
+    except ImportError as e:
+        # 缺组件时给一条能看懂的错，而不是把 ImportError 抛到 UI 槽函数里静默失败
+        raise RuntimeError("缺少 send2trash 组件，无法删除到回收站") from e
     moved, errors = [], []
     for p in paths:
         try:
@@ -196,9 +204,20 @@ def permanent_delete(paths):
     """
     deleted, errors = [], []
     for p in paths:
+        target = os.path.normpath(p)
         try:
-            os.remove(os.path.normpath(p))
-            deleted.append(p)
+            os.remove(target)
+        except PermissionError as e:
+            # 只读文件 os.remove 会直接 PermissionError（Windows 实测）。先清只读位再试一次，
+            # 仍失败才记错误——不能因为一个只读属性就把整批永久删除判死。
+            try:
+                os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+                os.remove(target)
+            except Exception:
+                errors.append((p, e))
+                continue
         except Exception as e:
             errors.append((p, e))
+            continue
+        deleted.append(p)
     return (not errors, deleted, errors)

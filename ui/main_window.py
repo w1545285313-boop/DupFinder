@@ -20,7 +20,7 @@ from collections.abc import MutableMapping
 
 from PyQt6.QtCore import (
     Qt, QPropertyAnimation, QEasingCurve, QPoint, QEvent, QEventLoop, QTimer,
-    QParallelAnimationGroup, QAbstractAnimation,
+    QParallelAnimationGroup, QAbstractAnimation, QRect, pyqtSignal,
 )
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
@@ -36,11 +36,12 @@ from .pages.cluster_page import ClusterPage
 from .pages.meta_page import MetaPage
 from .pages.history_page import HistoryPage
 from .pages.settings_page import SettingsPage
-from .icons import icon, set_tint as icons_set_tint
-from .motion import SLOW_MS, EASE_STANDARD
+from .icons import icon, retint_tree, set_tint as icons_set_tint
+from .motion import BASE_MS, SLOW_MS, EASE_STANDARD
 from .widgets.titlebar import TitleBar
 from .widgets.frost_backdrop import FrostBackdrop
 from .widgets.nav_list import NavListWidget
+from .widgets.press_feedback import install as install_press_feedback
 
 logger = logging.getLogger("dupfinder")
 
@@ -62,12 +63,13 @@ _SIDEBAR_NARROW_WIDTH = 1080
 _SIDEBAR_WIDE = 190
 _SIDEBAR_NARROW = 56
 
-# 四主题循环顺序与按钮文案
+# 四主题循环顺序与按钮文案（纯文本，图标由 QSS/控件统一着色；emoji 在深浅主题下
+# 字重与色彩不受控，会把"专业工具"的观感拉成聊天软件）
 THEME_LABELS = {
-    "dark": "🌙 深色",
-    "light": "☀️ 浅色",
-    "frost_light": "❄️ 毛玻璃·浅",
-    "frost_dark": "❄️ 毛玻璃·深",
+    "dark": "深色",
+    "light": "浅色",
+    "frost_light": "毛玻璃 · 浅",
+    "frost_dark": "毛玻璃 · 深",
 }
 _THEME_CYCLE = ["dark", "light", "frost_light", "frost_dark"]
 
@@ -119,6 +121,10 @@ class _LazyPages(MutableMapping):
 
 
 class MainWindow(QMainWindow):
+    # 重型依赖后台探测完成信号：工作线程 emit，Qt 自动排队到主线程执行
+    # （替代原来在工作线程里调 QTimer.singleShot 的写法，那种写法不会回调）
+    deps_ready = pyqtSignal()
+
     def __init__(self, app_cfg: dict, theme_manager, extractor=None, theme="frost_light"):
         super().__init__()
         self._cfg = app_cfg
@@ -127,6 +133,9 @@ class MainWindow(QMainWindow):
         self._pages = {}
         self._backdrop = None
         self._shell_holds = []   # 换壳遮挡窗（毛玻璃抓屏时需一并隐藏）
+        self._soft_max = False   # 无边框窗口的"软件最大化"（不碰 OS 窗口状态）
+        self._normal_geo_hint = None   # 持续记录的还原态几何（见 _track_normal_geo）
+        self.deps_ready.connect(self.on_deps_ready)
         if extractor is None:
             from core.media_features import FeatureExtractor
             import threading
@@ -184,6 +193,9 @@ class MainWindow(QMainWindow):
         body.addWidget(self._stack, 1)
         main_lay.addLayout(body, 1)
 
+        # 全局按压反馈（唯一一份，挂在 QApplication 上）
+        install_press_feedback(QApplication.instance())
+
     def _build_topbar(self) -> QWidget:
         bar = TitleBar()
         bar.theme_btn.clicked.connect(self._toggle_theme)
@@ -209,7 +221,7 @@ class MainWindow(QMainWindow):
         self.nav_list.itemClicked.connect(self._on_nav_item_clicked)
         lay.addWidget(self.nav_list, 1)
 
-        ver = QLabel("v2.0 · PyQt6")
+        ver = QLabel("v2.2 · PyQt6")
         ver.setProperty("role", "caption")
         ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sidebar_ver = ver
@@ -370,18 +382,38 @@ class MainWindow(QMainWindow):
                 logger.warning("页面激活钩子异常：%s", e)
 
     def _play_page_anim(self, page: QWidget):
-        """新页淡入 + 自下而上轻滑（200ms）。"""
+        """新页淡入 + 自下而上轻滑（200ms）。
+
+        连点导航时上一组动画可能还在跑：旧的 QGraphicsOpacityEffect 依然挂在
+        旧页上，两条 QPropertyAnimation 继续逐帧 paint，新的一层 effect 又压上去。
+        先把旧的收干净，再起新的，保证任何时刻最多一组动画在跑。
+        """
+        old_page = getattr(self, "_anim_page", None)
+        for attr in ("_page_anim", "_page_pos_anim"):
+            old = getattr(self, attr, None)
+            if old is not None:
+                try:
+                    old.stop()
+                except RuntimeError:
+                    pass   # C++ 对象已随旧页销毁
+        if old_page is not None and old_page is not page:
+            try:
+                old_page.setGraphicsEffect(None)
+                old_page.move(0, 0)
+            except RuntimeError:
+                pass
+
         effect = QGraphicsOpacityEffect(page)
         page.setGraphicsEffect(effect)
         anim = QPropertyAnimation(effect, b"opacity", page)
-        anim.setDuration(200)
+        anim.setDuration(BASE_MS)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         anim.finished.connect(lambda: page.setGraphicsEffect(None))
 
         pos_anim = QPropertyAnimation(page, b"pos", page)
-        pos_anim.setDuration(240)
+        pos_anim.setDuration(BASE_MS)
         pos_anim.setStartValue(QPoint(0, 12))
         pos_anim.setEndValue(QPoint(0, 0))
         pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -389,6 +421,7 @@ class MainWindow(QMainWindow):
 
         self._page_anim = anim
         self._page_pos_anim = pos_anim
+        self._anim_page = page
         anim.start()
         pos_anim.start()
 
@@ -396,11 +429,29 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._track_normal_geo()
         self._apply_sidebar_mode(animate=False)
         if self._backdrop is not None:
             root = self.centralWidget()
             if root is not None:
                 self._backdrop.setGeometry(root.rect())
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._track_normal_geo()
+
+    def _track_normal_geo(self):
+        """窗口在非放大状态下每次移动/缩放都记一份还原态几何。
+
+        只靠 toggle_maximized 记一次不够：Win+↑、任务栏右键最大化、最小化后从
+        任务栏还原（Qt 本机实测会留下"状态=Normal、几何=整屏"的脱同步态）都不经过
+        那个入口，hint 一旦为空或过期，还原就只能靠损坏的 normalGeometry。
+        """
+        if self.is_zoomed():
+            return
+        g = self.geometry()
+        if g.width() > 0 and g.height() > 0 and self._plausible_normal(g):
+            self._normal_geo_hint = QRect(g)
 
     # ---------- 侧栏自适应收窄 ----------
 
@@ -489,14 +540,17 @@ class MainWindow(QMainWindow):
     # ---------- 窗口几何持久化 ----------
 
     def _restore_geometry(self, app_cfg: dict):
+        self._normal_geo_hint = None
         g = app_cfg.get("WINDOW_GEOMETRY", "")
         if not g:
             return
         try:
             x, y, w, h = (int(v) for v in str(g).split(","))
             screen = QApplication.primaryScreen().availableGeometry()
-            # 粗校验：尺寸不超过当前屏幕，且窗口左上角落在屏幕内
+            # 粗校验：尺寸不超过工作区、左上角落在工作区内；满屏/近满屏尺寸直接丢弃
+            # （旧版本在最大化状态下关窗会把整屏尺寸写进配置，按它开窗就再也还原不回来）
             if (0 < w <= screen.width() and 0 < h <= screen.height()
+                    and not (w >= screen.width() - 2 and h >= screen.height() - 2)
                     and screen.x() <= x <= screen.right()
                     and screen.y() <= y <= screen.bottom()):
                 self.setGeometry(x, y, w, h)
@@ -504,16 +558,145 @@ class MainWindow(QMainWindow):
             pass
 
     def _save_geometry(self):
+        # 最大化时 geometry() 是整屏尺寸，存下去会让下次启动"一开就是全屏"，
+        # 而且那份整屏矩形还会被当成合法还原态 → 之后最大化就再也还原不了。
+        # 一律存我们自己记的还原态（normalGeometry 不可靠，见 _known_normal_geo）。
         geo = self.geometry()
+        if self.is_zoomed() or not self._plausible_normal(geo):
+            geo = self._known_normal_geo() or self._fallback_normal_geo() or geo
         try:
             config.update(
                 WINDOW_GEOMETRY=f"{geo.x()},{geo.y()},{geo.width()},{geo.height()}")
         except Exception as e:
             logger.warning("保存窗口几何失败：%s", e)
 
+    # ---------- 最大化/还原 ----------
+
+    def _available_geometry(self) -> QRect:
+        try:
+            scr = self.screen() or QApplication.primaryScreen()
+            if scr is not None:
+                return scr.availableGeometry()
+        except Exception:
+            pass
+        return QRect(0, 0, 1280, 800)
+
+    def _plausible_normal(self, rect) -> bool:
+        """这份几何像不像"还原态"：矩形有效，且没有占满整个工作区。
+
+        实测损坏的 normalGeometry 长这样：0,31,1904,1011 / 0,-8,1920,1027，
+        宽高都贴着工作区（1920×1050），只比整屏少一点点。这类矩形一旦被当成
+        还原目标，还原就等于没还原。用 92% 当阈值：贴边吸附的正常窗口通常只
+        在某一维度接近满（高或宽），两个维度同时 ≥92% 才算"满屏"。
+        """
+        if rect is None or not rect.isValid():
+            return False
+        if rect.width() <= 0 or rect.height() <= 0:
+            return False
+        avail = self._available_geometry()
+        return (rect.width() < avail.width() * 0.92
+                or rect.height() < avail.height() * 0.92)
+
+    def is_zoomed(self) -> bool:
+        """是否处于"放大"状态：OS 最大化 / 全屏 / 无边框窗口的软件最大化。"""
+        return (bool(getattr(self, "_soft_max", False))
+                or self.isMaximized() or self.isFullScreen())
+
+    def _known_normal_geo(self):
+        """还原态几何：优先自己记录的那份，其次 Qt 的 normalGeometry（若合理）。"""
+        hint = getattr(self, "_normal_geo_hint", None)
+        if self._plausible_normal(hint):
+            return QRect(hint)
+        nm = self.normalGeometry()
+        if self._plausible_normal(nm):
+            return QRect(nm)
+        return None
+
+    def toggle_maximized(self):
+        """最大化/还原统一入口。
+
+        无边框（毛玻璃）窗口一律走"软件最大化"：把窗口几何设成工作区，不碰 OS
+        窗口状态。原因（实跑复现，非推测）：换 flags 重建 HWND 之后，Windows 不再
+        认得这个窗口的还原矩形，showNormal() 之后几百毫秒内窗口会被重新最大化、
+        紧随其后的 setGeometry 也被忽略 —— 用户报的"最大化后还原不了"就是这条
+        链路。软件最大化下还原只是一次 setGeometry，全程可复现。
+        """
+        if self.is_zoomed():
+            target = self._known_normal_geo() or self._fallback_normal_geo()
+            self._soft_max = False
+            if self.isMaximized():
+                self.showNormal()
+                if self.isMaximized():      # 系统吞掉 showNormal 时强制清状态
+                    self.setWindowState(Qt.WindowState.WindowNoState)
+            if target is not None:
+                self.setGeometry(target)
+            self.topbar.controls.refresh_max_state()
+            return
+        self._normal_geo_hint = self.geometry()
+        if self._theme in config.FROST_THEMES:
+            self._soft_max = True
+            self.setGeometry(self._available_geometry())
+        else:
+            self.showMaximized()
+        self.topbar.controls.refresh_max_state()
+
+    def unzoom_for_drag(self, global_pos):
+        """放大状态下拖标题栏：先还原，并让光标落在还原后标题栏的同一比例位置。"""
+        if not self.is_zoomed():
+            return
+        g = self.geometry()
+        ratio = 0.5
+        if g.width() > 0:
+            ratio = min(1.0, max(0.0, (global_pos.x() - g.x()) / g.width()))
+        target = self._known_normal_geo() or self._fallback_normal_geo()
+        self._soft_max = False
+        if self.isMaximized():
+            self.showNormal()
+        if target is not None:
+            self.setGeometry(target)
+            self.move(int(global_pos.x() - ratio * target.width()),
+                      int(global_pos.y() - 16))
+        try:
+            self.topbar.controls.refresh_max_state()
+        except Exception as e:
+            logger.warning("拖拽还原后刷新最大化按钮失败：%s", e)
+
+    def _fallback_normal_geo(self):
+        """连记录都没有时（例如外部最大化后平台把 normalGeometry 冲掉）：回到上次
+        持久化的窗口尺寸，再不行给工作区 80% 的居中尺寸，总比卡死在整屏好。"""
+        try:
+            g = str(self._cfg.get("WINDOW_GEOMETRY", "") or "")
+            x, y, w, h = (int(v) for v in g.split(","))
+            cand = QRect(x, y, w, h)
+            if self._plausible_normal(cand):
+                return cand
+        except Exception:
+            pass
+        avail = self._available_geometry()
+        w = int(avail.width() * 0.8)
+        h = int(avail.height() * 0.8)
+        return QRect(avail.x() + (avail.width() - w) // 2,
+                     avail.y() + (avail.height() - h) // 2, w, h)
+
     def closeEvent(self, event):
         self._save_geometry()
         self._save_session()
+        # 先停扫描线程并等它退出（run() 收尾还会 flush 缓存），再清缓存 ——
+        # 顺序反了会出现"刚删完，后台线程又写回去"。
+        try:
+            scan_page = self._pages.created().get("scan")
+            if scan_page is not None and hasattr(scan_page, "shutdown"):
+                scan_page.shutdown()
+        except Exception as e:
+            logger.warning("关窗前停止扫描线程失败：%s", e)
+        # 关软件即清空查重缓存（只清 file_cache，settings 保留：上次页面/文件夹还在）。
+        # 同步执行：窗口关闭返回前已删完，立刻重开也是空缓存；DELETE + VACUUM 是
+        # 毫秒到百毫秒级，远快于程序启动。
+        try:
+            from core.cache_db import clear_cache
+            clear_cache(vacuum=True)
+        except Exception as e:
+            logger.warning("关窗清空缓存失败：%s", e)
         # 先清掉主题淡化覆盖层及其动画，避免关窗瞬间动画仍在跑
         self._clear_theme_overlay()
         # 换壳遮挡窗是独立顶层窗，不关掉会拖住 quitOnLastWindowClosed
@@ -534,6 +717,17 @@ class MainWindow(QMainWindow):
             item = self.nav_list.item(i)
             key = item.data(Qt.ItemDataRole.UserRole)
             item.setIcon(icon(key))
+        # 分组标题等自绘图标也跟着主题重取（图标工厂的着色色是全局的）
+        for w in self.findChildren(QWidget):
+            fn = getattr(w, "retint", None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception as e:
+                    logger.warning("控件图标重着色失败(%s)：%s", type(w).__name__, e)
+        # 按钮/菜单里的图标是按旧着色色烘焙进位图的，光清工厂缓存不会变：
+        # 统一按 bind_icon 记下的名字重取一遍（否则切主题后页面图标还留旧色）。
+        retint_tree(self)
 
     def _toggle_theme(self):
         idx = _THEME_CYCLE.index(self._theme) if self._theme in _THEME_CYCLE else 0
@@ -572,6 +766,16 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(60, lambda h=hold: self._release_shell_hold(h))
         if snapshot is not None:
             self._fade_theme_snapshot(snapshot)
+        # 落盘：标题栏那枚胶囊是用户最常切主题的入口，原来只改内存不写 THEME，
+        # 重启就弹回旧主题（设置页改了才持久化）。这里统一成"切了就存"。
+        if changed:
+            try:
+                self._cfg = config.load()   # 先取磁盘最新，避免覆盖设置页刚存的项
+                self._cfg["THEME"] = theme
+                if not config.save(self._cfg):
+                    logger.warning("主题已切换但写入配置失败，重启后会回到旧主题")
+            except Exception as e:
+                logger.warning(f"保存主题失败：{e}")
 
     # ---------- 主题切换：快照交叉淡化 ----------
     def _clear_theme_overlay(self):
@@ -608,7 +812,7 @@ class MainWindow(QMainWindow):
         self._theme_overlay = overlay
 
         anim = QPropertyAnimation(effect, b"opacity", overlay)
-        anim.setDuration(190)
+        anim.setDuration(BASE_MS)
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
         anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
@@ -662,7 +866,20 @@ class MainWindow(QMainWindow):
         want = cur | Qt.WindowType.FramelessWindowHint if frost else (
             cur & ~Qt.WindowType.FramelessWindowHint)
         was_visible = self.isVisible()
-        was_max = self.isMaximized()
+        was_min = self.isMinimized()
+        # 换壳会销毁重建 HWND：OS 最大化态和 normalGeometry 一起丢/被冲坏。
+        # 所以先记下"放大中"、落好还原矩形、退回普通态，重建之后再按需恢复。
+        zoomed = self.is_zoomed()
+        if zoomed:
+            target = (self._known_normal_geo() or self._fallback_normal_geo()
+                      or QRect(self.geometry()))
+            self._soft_max = False
+            if self.isMaximized():
+                self.showNormal()
+                if self.isMaximized():
+                    self.setWindowState(Qt.WindowState.WindowNoState)
+            if target is not None:
+                self.setGeometry(target)
         geo = self.geometry()
         hold = None
         if was_visible and hold_shot is not None:
@@ -671,16 +888,26 @@ class MainWindow(QMainWindow):
             hold.show()
             # 只跑绘制事件：让遮挡窗先真正上屏，且不派发用户输入（避免换壳中途被再次触发）
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-        if was_visible:
+        if was_visible and not was_min:
             self.hide()
         try:
             self.setWindowFlags(want)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, frost)
-            if was_visible and not was_max:
+            if was_visible and not was_min:
                 self.setGeometry(geo)   # 换壳不换位置，避免尺寸/位置跳变
         finally:
             if was_visible:
-                if was_max:
+                if was_min:
+                    # 保留放大观感：还原出来还是整屏（无边框只能软件最大化）
+                    if zoomed and frost:
+                        self._soft_max = True
+                        self.setGeometry(self._available_geometry())
+                    self.showMinimized()
+                elif zoomed and frost:
+                    self._soft_max = True
+                    self.setGeometry(self._available_geometry())
+                    self.show()
+                elif zoomed:
                     self.showMaximized()
                 else:
                     self.show()
@@ -770,6 +997,25 @@ class MainWindow(QMainWindow):
             self._backdrop.set_backdrop(bool(enabled), int(index))
             self._backdrop_cfg = (bool(enabled), int(index))
 
+    # ---------- 窗口状态（最大化/还原图形同步） ----------
+    def changeEvent(self, event):
+        """窗口状态变化时刷新标题栏按钮图形。
+
+        ShowMaximized/ShowNormal 之外的路径（Win+↑、拖到屏幕边缘贴边、任务栏右键
+        最大化）不会经过 WindowControls._on_max，按钮图形会停在旧状态。
+        """
+        if event.type() == QEvent.Type.WindowStateChange:
+            # 构造早期（标题栏还没建）也会收到状态变化，getattr 兜住，
+            # 但不能裸 except 把真实异常一起吞掉——按钮图形不同步是可见故障，
+            # 至少要留一行日志。
+            controls = getattr(getattr(self, "topbar", None), "controls", None)
+            if controls is not None:
+                try:
+                    controls.refresh_max_state()
+                except Exception as e:
+                    logger.warning("窗口状态变化后刷新最大化按钮失败：%s", e)
+        super().changeEvent(event)
+
     # ---------- 无边框边缘缩放（WM_NCHITTEST） ----------
     def nativeEvent(self, eventType, message):
         # 毛玻璃为无边框透明窗口。本机精简版系统 DWM 异常，super().nativeEvent()
@@ -777,20 +1023,35 @@ class MainWindow(QMainWindow):
         # 调用）。故拦截 windows 原生消息，一律不调 super()：仅 WM_NCHITTEST（边缘
         # 缩放）返回 True+命中值；其余返回 (False, 0)，等效于"未重写 nativeEvent"
         # （Qt 仍走正常原生消息管线，但不经过会崩的 DWM 默认处理）。
-        if isinstance(eventType, bytes) and eventType.startswith(b"windows_generic_MSG") \
-                or (hasattr(eventType, "startswith") and eventType.startswith(b"windows_generic_MSG")):
+        # PyQt6 传进来的 eventType 是 QByteArray，不是 bytes：原先 `isinstance(eventType, bytes)`
+        # 恒为 False，条件靠 or 右半边侥幸成立（布尔优先级 A and B or C）。这里统一用 bytes()
+        # 归一化，两种类型都能正确判断。
+        try:
+            is_win_msg = bytes(eventType).startswith(b"windows_generic_MSG")
+        except (TypeError, ValueError):
+            is_win_msg = False
+        if is_win_msg:
             try:
                 msg = wt.MSG.from_address(int(message))
                 if msg.message == WM_NCHITTEST and self._theme in config.FROST_THEMES \
-                        and not self.isMaximized():
-                    x = ctypes.cast(msg.lParam, ctypes.POINTER(ctypes.c_short)).contents.value
-                    y = ctypes.cast(ctypes.c_void_p(msg.lParam + 2),
-                                    ctypes.POINTER(ctypes.c_short)).contents.value
-                    local = self.mapFromGlobal(QPoint(x, y))
+                        and not self.is_zoomed():
+                    # WM_NCHITTEST 的 lParam 不是指针，是**打包进整数**的屏幕坐标：
+                    # 低 16 位 = x，高 16 位 = y（各按有符号 16 位解释，多屏可能为负）。
+                    # 原实现 ctypes.cast(msg.lParam, POINTER(c_short)).contents 是把坐标值
+                    # 当地址去解引用 —— 第一次鼠标碰到窗口边缘就是 0xC0000005 访问违例，
+                    # 直接闪退（SEH 异常，Python 的 try/except 根本接不住）。
+                    lparam = int(msg.lParam)
+                    x = ctypes.c_short(lparam & 0xFFFF).value
+                    y = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                    # WM 坐标是物理像素，Qt 的全局坐标是逻辑像素；高 DPI 下必须换算
+                    dpr = self.devicePixelRatioF() or 1.0
+                    local = self.mapFromGlobal(QPoint(round(x / dpr), round(y / dpr)))
                     if local.x() >= 0 and local.y() >= 0:
                         hit = self._hit_test(local.x(), local.y())
-                        # 命中边缘 → 系统缩放；否则返回 HTCLIENT（内容区）
-                        return True, hit
+                        # 只有真正命中 8px 边缘带才接管（交给系统做无边框缩放）；
+                        # 内容区一律不接管，避免干扰 Qt 自己的子控件命中逻辑
+                        if hit != HTCLIENT:
+                            return True, hit
             except Exception:
                 pass
         return False, 0
@@ -828,7 +1089,7 @@ class MainWindow(QMainWindow):
         effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(effect)
         anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(250)
+        anim.setDuration(BASE_MS)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)

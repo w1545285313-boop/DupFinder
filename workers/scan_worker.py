@@ -14,6 +14,8 @@ class ScanSignals(QObject):
     status = pyqtSignal(str)          # 顶部状态文字
     file_processed = pyqtSignal(str, str)  # (目录短名, 文件名短名)
     progress = pyqtSignal(int, int)   # (processed, total)
+    # (已成形重复组数, 冗余文件数, 可释放字节) —— 扫描过程中实时累计，用于边扫边报
+    stats = pyqtSignal(int, int, object)
     finished = pyqtSignal(object)     # ScanResult
 
 
@@ -27,6 +29,7 @@ class ScanWorkerThread(QThread):
             on_status=self.signals.status.emit,
             on_file=self.signals.file_processed.emit,
             on_progress=self.signals.progress.emit,
+            on_stats=self.signals.stats.emit,
         )
         self._worker = ScanWorker(extractor, settings, callbacks=callbacks)
 

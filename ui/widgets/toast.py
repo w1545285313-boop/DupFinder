@@ -11,15 +11,53 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QWidget, QLabel, QHBoxLayout, QGraphicsOpacityEffect
 
-# 每种 kind 的描边色（明暗主题均可辨认）
-_ACCENTS = {
-    "info": "#64B5F6",
-    "success": "#81C784",
-    "warning": "#FFB74D",
-    "error": "#CF6679",
+from ..theme.tokens import MOTION, RADIUS
+
+BASE_MS = MOTION["base"]
+
+# 每种 kind 对应的主题语义色键（真实取当前主题色板，不再写死 pastel）
+_ACCENT_KEYS = {
+    "info": "primary",
+    "success": "success",
+    "warning": "warning",
+    "error": "error",
+}
+# 色板缺键时的兜底（与 config 色板同族，深浅主题都可读）
+_ACCENT_FALLBACK = {
+    "info": "#008292",
+    "success": "#2E7D32",
+    "warning": "#C84F00",
+    "error": "#D32F2F",
 }
 
 _toasts = {}   # parent(id) -> list[Toast]
+
+
+def _theme_colors(widget: QWidget) -> dict:
+    """取当前主题色板；拿不到返回空 dict，由调用方走兜底。"""
+    win = widget.window()
+    tm = getattr(win, "_tm", None)
+    theme = getattr(win, "_theme", None)
+    colors = getattr(tm, "colors", None)
+    if isinstance(colors, dict) and theme in colors:
+        return colors[theme] or {}
+    return {}
+
+
+def _opaque(color: QColor, backdrop: QColor) -> QColor:
+    """带 alpha 的颜色按 backdrop 合成成不透明色。
+
+    Toast 浮在内容之上，若直接用主题 surface（毛玻璃主题是 #A6F4F5F7 这类半透），
+    QSS 的 background 会让底下的结果树透上来，字压在图片缩略图上直接不可读。
+    """
+    if color.alpha() >= 255:
+        return QColor(color)
+    a = color.alphaF()
+    return QColor(
+        round(color.red() * a + backdrop.red() * (1 - a)),
+        round(color.green() * a + backdrop.green() * (1 - a)),
+        round(color.blue() * a + backdrop.blue() * (1 - a)),
+    )
 
 
 class Toast(QWidget):
@@ -33,13 +71,20 @@ class Toast(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         pal = parent.palette()
-        bg = pal.color(QPalette.ColorRole.Base).name(QColor.NameFormat.HexRgb)
-        fg = pal.color(QPalette.ColorRole.Text).name(QColor.NameFormat.HexRgb)
-        accent = _ACCENTS.get(kind, _ACCENTS["info"])
+        colors = _theme_colors(parent)
+        # 底色：主题 surface 优先（与卡片同一层色），按 Window 合成 alpha 后不透明显示
+        backdrop = pal.color(QPalette.ColorRole.Window)
+        bg = QColor(colors.get("surface") or pal.color(QPalette.ColorRole.Base))
+        bg = _opaque(bg, backdrop)
+        fg = QColor(colors.get("text_primary") or pal.color(QPalette.ColorRole.Text))
+        fg = _opaque(fg, bg)
+        accent = QColor(colors.get(_ACCENT_KEYS.get(kind, "primary"))
+                        or _ACCENT_FALLBACK.get(kind, _ACCENT_FALLBACK["info"]))
+        accent = _opaque(accent, bg)
 
         self.setStyleSheet(
-            f"QWidget {{ background: {bg}; color: {fg};"
-            f" border: 1px solid {accent}; border-radius: 8px; }}")
+            f"QWidget {{ background: {bg.name()}; color: {fg.name()};"
+            f" border: 1px solid {accent.name()}; border-radius: {RADIUS['sm']}px; }}")
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 8, 14, 8)
@@ -68,12 +113,12 @@ class Toast(QWidget):
 
         group = QParallelAnimationGroup(self)
         op = QPropertyAnimation(effect, b"opacity", self)
-        op.setDuration(200)
+        op.setDuration(BASE_MS)
         op.setStartValue(0.0)
         op.setEndValue(1.0)
         group.addAnimation(op)
         mv = QPropertyAnimation(self, b"pos", self)
-        mv.setDuration(260)
+        mv.setDuration(BASE_MS)
         mv.setStartValue(QPoint(x0, y))
         mv.setEndValue(QPoint(x1, y))
         mv.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -91,7 +136,7 @@ class Toast(QWidget):
             self.close()
             return
         out = QPropertyAnimation(effect, b"opacity", self)
-        out.setDuration(220)
+        out.setDuration(BASE_MS)
         out.setStartValue(1.0)
         out.setEndValue(0.0)
         out.finished.connect(self.close)

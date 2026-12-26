@@ -1,4 +1,12 @@
 ﻿/* 主题模板：占位符 $key 由 theme_manager 用 COLORS[theme] 渲染（string.Template） */
+
+/* 全局字体与字号：tokens.FONT 的阶梯（11/12/13/15/20）此前只落在少数选择器上，
+   绝大多数控件走系统默认字号，导致"设计稿 13px 正文"实际是 12px。这里统一兜底，
+   具体控件再按 role 覆盖。字体族优先雅黑（Win）/苹方（mac），避免落到宋体。 */
+QWidget {
+    font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
+    font-size: $font_body;
+}
 QMainWindow, QWidget#AppRoot {
     background: $background;
     color: $text_primary;
@@ -91,6 +99,12 @@ QPushButton[role="success"] {
     color: white;
     border-color: $btn_located_bg;
 }
+/* 成功按钮此前没有 hover/pressed，鼠标移上去纹丝不动，和 danger 不对称 */
+QPushButton[role="success"]:hover,
+QPushButton[role="success"]:pressed {
+    background: #256B29;
+    border-color: #256B29;
+}
 /* 返回顶部悬浮按钮：主色圆形，覆盖在结果区分栏右下角。
    注意：此处不写 min/max 尺寸——QSS 含尺寸属性时 Qt stylesheet 引擎会用它
    覆盖代码 setFixedSize(44,44)（实测 sizeHint 取代固定尺寸），尺寸只由代码控制。 */
@@ -98,7 +112,7 @@ QPushButton[role="floattop"] {
     background: $btn_primary_bg;
     color: $btn_primary_text;
     border: none;
-    border-radius: 22px;
+    border-radius: $radius_pill;
     font-size: $font_label;
 }
 QPushButton[role="floattop"]:hover { background: $btn_primary_hover; }
@@ -108,7 +122,7 @@ QPushButton[role="filter"] {
     background: transparent;
     color: $text_secondary;
     border: 1px solid $divider;
-    border-radius: 12px;
+    border-radius: $radius_lg;
     padding: 4px 12px;
     font-size: $font_caption;
 }
@@ -135,25 +149,18 @@ QPushButton#NavItem:checked {
     color: $text_primary;
     font-weight: bold;
 }
-/* 自绘标题栏窗口控制按钮（无边框/毛玻璃窗口） */
-QToolButton[role="winctl"] {
+/* 自绘标题栏窗口控制按钮（无边框/毛玻璃窗口）
+   图形由 _CaptionButton.paintEvent 自绘（1px 矢量），此处的 color 只负责给
+   QPalette.ButtonText 上色。必须用 $text_primary：毛玻璃主题背后是桌面壁纸，
+   原来用 $text_secondary（#757575 灰）叠在壁纸上几乎看不清。
+   悬停底色/关闭红底也在 paintEvent 里画（QSS 的 background 对自绘按钮不生效）。 */
+QToolButton[role="winctl"], QToolButton[role="winctl_close"] {
     background: transparent;
-    color: $text_secondary;
+    color: $text_primary;
     border: none;
-    border-radius: $radius_xs;
-    padding: 4px 12px;
-    font-size: $font_body;
+    border-radius: 0px;
+    padding: 0px;
 }
-QToolButton[role="winctl"]:hover { background: $hover_bg; color: $text_primary; }
-QToolButton[role="winctl_close"] {
-    background: transparent;
-    color: $text_secondary;
-    border: none;
-    border-radius: $radius_xs;
-    padding: 4px 12px;
-    font-size: $font_body;
-}
-QToolButton[role="winctl_close"]:hover { background: $error_color; color: white; }
 /* 设置页毛玻璃内置背景选择按钮 */
 QPushButton[role="backdrop"] {
     background: transparent;
@@ -186,20 +193,8 @@ QComboBox::down-arrow {
     image: url("$chevron_down");
     width: 10px; height: 10px;
 }
-QComboBox QAbstractItemView {
-    background: $popup_bg;     /* 独立半透明毛玻璃面板：不透明渲染，无窗口级透明（避免卡顿/假死） */
-    color: $text_primary;
-    selection-background-color: $group_header_bg;  /* 选中项：与结果树选中一致，深浅主题均可读 */
-    selection-color: $text_color;
-    border: 1px solid $divider;   /* 可见边框，与普通内容区分 */
-    border-radius: $radius_md;
-    padding: 4px;
-    outline: none;
-}
-QComboBox QAbstractItemView::item {
-    padding: 6px 12px;
-    border-radius: 5px;
-}
+/* 注：QComboBox 弹出列表的样式统一在下方 elev_* 那一组里定义（此处曾有一份以
+   $popup_bg 为底的同名选择器，被后者整段覆盖，已删除以免调色时改了没反应）。 */
 /* 数字输入框的上下步进器：去掉系统灰色凸起按钮，只留透明热区 */
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
@@ -247,6 +242,12 @@ QCheckBox::indicator:checked:hover {
     border-color: $btn_primary_hover;
 }
 QCheckBox::indicator:disabled { background: $surface_variant; }
+/* 禁用且已勾选：保留勾形，只降对比（否则禁用时看起来像"未选中"） */
+QCheckBox::indicator:disabled:checked {
+    background: $divider;
+    border-color: $divider;
+    image: url("$check_icon");
+}
 QRadioButton::indicator {
     border: 1px solid $divider;
     border-radius: $radius_md;
@@ -261,6 +262,17 @@ QRadioButton::indicator:checked {
 QRadioButton::indicator:checked:hover {
     background: $btn_primary_hover;
     border-color: $btn_primary_hover;
+}
+/* 键盘焦点环：指示器边框加粗到 2px、尺寸同收 2px（2+14+2 = 1+16+1 = 18），
+   获得/失去焦点时行内不跳位。Qt6 实测支持 indicator:focus（见实测记录）。 */
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {
+    border: 2px solid $primary;
+    width: 14px;
+    height: 14px;
+}
+/* 已勾选时底色就是主色，主色边框看不出层次，改用正文色描边 */
+QCheckBox::indicator:checked:focus, QRadioButton::indicator:checked:focus {
+    border-color: $text_primary;
 }
 QListWidget#SidebarList {
     background: transparent;
@@ -325,7 +337,7 @@ QFrame#Section {
 QWidget#SectionHeader {
     background: transparent;
     border: none;
-    border-radius: 9px;
+    border-radius: $radius_md;
 }
 QWidget#SectionHeader:hover { background: $hover_bg; }
 QWidget#SectionBody { background: transparent; }
@@ -388,6 +400,11 @@ QTabBar::tab:selected {
     color: $text_primary;
     font-weight: bold;
 }
+/* 键盘焦点环：1px 边框换 1px 内边距，总尺寸不变（7+14 与 1+6+13 等宽） */
+QTabBar::tab:focus {
+    border: 1px solid $primary;
+    padding: 6px 13px;
+}
 
 QScrollBar:vertical {
     background: transparent;
@@ -396,7 +413,7 @@ QScrollBar:vertical {
 }
 QScrollBar::handle:vertical {
     background: $divider;
-    border-radius: 5px;
+    border-radius: $radius_xs;
     min-height: 30px;
 }
 QScrollBar::handle:vertical:hover { background: $text_secondary; }
@@ -409,7 +426,7 @@ QScrollBar:horizontal {
 }
 QScrollBar::handle:horizontal {
     background: $divider;
-    border-radius: 5px;
+    border-radius: $radius_xs;
     min-width: 30px;
 }
 QScrollBar::handle:horizontal:hover { background: $text_secondary; }
@@ -469,6 +486,8 @@ QTableWidget::item:selected, QTableView::item:selected {
 }
 QTableCornerButton::section { background: transparent; border: none; }
 QTreeWidget::item, QTreeView::item { padding: 4px; }
+/* 树/表失焦后选中态掉成系统灰：QListWidget 早就有这条，QTreeView 的通用规则漏了 */
+QTreeView::item:selected:!active { background: $group_header_bg; color: $text_primary; }
 /* 表头：包装器本身透明，否则 section 设成 transparent 时会漏出系统默认灰块 */
 QHeaderView { background: transparent; }
 QHeaderView::section {
@@ -562,8 +581,22 @@ QMenu {
     border-radius: $radius_sm;
     padding: 4px;
 }
-QMenu::item { padding: 6px 20px; border-radius: $radius_xs; }
+/* 菜单项左侧固定留出图标列（与 Win11 一致）：有图标的动作与纯文字动作左边缘对齐，
+   否则同一张菜单里图标行与文字行会左右错开。 */
+QMenu::item { padding: 6px 20px 6px 28px; border-radius: $radius_xs; }
 QMenu::item:selected { background: $group_header_bg; }
+QMenu::item:disabled { color: $text_secondary; }
+/* 禁用项即使被 hover 也不该出现选中底：没有可执行的动作 */
+QMenu::item:selected:disabled { background: transparent; }
+QMenu::separator { height: 1px; background: $divider; margin: 4px 8px; }
+QMenu::icon { padding-left: 8px; }
+/* 可勾选动作：勾选标记放图标列，宽度固定避免勾选前后文字位移 */
+QMenu::indicator { width: 14px; height: 14px; }
+QMenu::indicator:checked {
+    background: $primary;
+    border-radius: $radius_xs;
+    image: url("$check_icon");
+}
 /* 分栏拖拽条：平时隐形（卡片自身已有边框），hover 才浮出主色提示可拖 */
 QSplitter::handle { background: transparent; }
 QSplitter::handle:hover { background: $primary; }
@@ -575,14 +608,28 @@ QStatusBar {
 QSlider::groove:horizontal {
     height: 6px;
     background: $surface_variant;
-    border-radius: 3px;
+    border-radius: $radius_xs;
 }
 QSlider::handle:horizontal {
     width: 14px;
     height: 14px;
     margin: -5px 0;
     background: $primary;
-    border-radius: 7px;
+    border-radius: $radius_pill;
+}
+/* 键盘焦点环：2px 边框 + 尺寸收到 10px（2+10+2 = 14），滑块不因聚焦变大 */
+QSlider::handle:horizontal:focus {
+    border: 2px solid $primary;
+    background: $surface;
+    width: 10px;
+    height: 10px;
+}
+/* 右侧预览面板里每个重复组的标题：弱化的组标题，与控制区标题区分 */
+QLabel[role="preview_title"] {
+    color: $text_secondary;
+    font-size: $font_caption;
+    font-weight: bold;
+    padding: 0px 2px;
 }
 QLabel[role="preview"] {
     background: $surface;

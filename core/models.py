@@ -10,7 +10,9 @@ class ScanSettings:
     mode: str
     folders: tuple = ()
     thread_count: int = 8
-    use_ahash: bool = True
+    # 内容 AHash 预过滤：默认关闭。实测占图片模式 67%~95% 墙钟，对精确比对模式
+    # 零区分度、对相似类模式是错误口径（会静默漏判），白名单见 scanner.AHASH_PREFILTER_MODES
+    use_ahash: bool = False
     use_incremental: bool = True
     is_external_scan: bool = False
     exclude_hidden: bool = False
@@ -57,5 +59,10 @@ class ScanResult:
     release_size: int = 0
     mode: str = ""
     stopped: bool = False
+    # 目录遍历实际收集到的文件数（大小预过滤之前）与命中增量缓存的文件数。
+    # 用途：total_files 是"参与比对的候选数"，会被预过滤压小；界面同时给出
+    # "收集 N → 候选 M"用户才不会以为文件丢了。
+    collected_files: int = 0
+    cached_files: int = 0
     # path → 字节数：收集阶段已 stat 过，UI 装载结果时直接复用，避免逐文件再 getsize
     sizes: Dict[str, int] = field(default_factory=dict)

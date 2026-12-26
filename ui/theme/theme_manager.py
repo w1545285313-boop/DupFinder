@@ -13,6 +13,9 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from core import config
 from . import tokens
+from .tokens import MOTION
+
+BASE_MS = MOTION["base"]
 
 _QSS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qss", "template.qss")
 _QSS_DIR = os.path.dirname(_QSS_PATH)
@@ -92,12 +95,14 @@ class ThemeManager:
                 pass
             self._anim = None
         self._anim = QVariantAnimation(self._app)
-        self._anim.setDuration(240)
+        self._anim.setDuration(BASE_MS)
         self._anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(1.0)
         new_colors = self._colors[theme]
-        old_colors = self._colors[old]
+        # 插值起点必须是"屏幕上真正在用的那套颜色"，即上次 _render 的结果。
+        # 之前用 self._colors[old]：old 是上一个目标主题，连点两下主题时起点就跳了。
+        start_colors = dict(getattr(self, "_rendered", None) or self._colors[old])
         # 节流：每帧 setStyleSheet 会触发全量 re-polish，大结果树下开销可观；
         # 画面 20fps 完全够看，末帧由 finished 里的 _render 精确收尾。
         clock = QElapsedTimer()
@@ -107,8 +112,8 @@ class ThemeManager:
             if clock.elapsed() < _FRAME_MIN_MS:
                 return
             clock.restart()
-            mix = {k: _lerp_color(old_colors[k], new_colors[k], v)
-                   for k in new_colors if k in old_colors}
+            mix = {k: _lerp_color(start_colors[k], new_colors[k], v)
+                   for k in new_colors if k in start_colors}
             self._render_raw(mix)
 
         self._anim.valueChanged.connect(frame)
@@ -143,6 +148,8 @@ class ThemeManager:
         # 两次调用之间不回到事件循环，所以不会出现无样式闪烁。
         self._app.setStyleSheet("")
         self._app.setStyleSheet(qss)
+        # 记录"当前真正渲染出来的色板"，供下一次过渡动画取插值起点
+        self._rendered = dict(palette)
         # 通知可见窗口重绘（隐藏页/弹窗不刷，避免每帧为不可见控件买单）
         for w in self._app.topLevelWidgets():
             if isinstance(w, QWidget) and w.isVisible():
@@ -157,7 +164,9 @@ def _lerp_color(a: str, b: str, t: float) -> str:
         round(ca.blue() + (cb.blue() - ca.blue()) * t),
         round(ca.alpha() + (cb.alpha() - ca.alpha()) * t),
     )
-    return c.name(QColor.NameFormat.HexRgb)
+    # 必须用 HexArgb（#AARRGGBB）：毛玻璃主题的底色本来是 #A6F4F5F7 这类带 alpha 的，
+    # 用 HexRgb 会把 alpha 抹掉 → 过渡的 240ms 里整窗背景突然变不透明，看着像闪白。
+    return c.name(QColor.NameFormat.HexArgb)
 
 
 def current_theme(config_dict) -> str:

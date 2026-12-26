@@ -15,15 +15,13 @@ import tempfile
 from PIL import Image, ImageDraw, ImageFont
 
 from core import config
-from core.fileutils import THUMB_SIZE
+from core.fileutils import THUMB_SIZE, FFMPEG_TIMEOUT
 
 logger = logging.getLogger("dupfinder")
 
 _cfg = config.load()
 ENABLE_GPU = _cfg.get('ENABLE_GPU', True)
 HWACCEL_METHOD = _cfg.get('HWACCEL_METHOD', 'auto')
-
-GPU_INFO = {"available": False, "type": None, "name": None, "vram": 0, "hwaccel": None}
 
 
 def find_tool(name: str) -> str:
@@ -56,7 +54,7 @@ def detect_gpu():
             try:
                 result = subprocess.run(
                     ["wmic", "path", "win32_VideoController", "get", "name"],
-                    capture_output=True, text=True, timeout=5,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                     creationflags=subprocess.CREATE_NO_WINDOW
                 )
                 if result.returncode == 0:
@@ -87,7 +85,7 @@ def detect_gpu():
             try:
                 result = subprocess.run(
                     ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                    capture_output=True, text=True, timeout=5,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                     creationflags=subprocess.CREATE_NO_WINDOW
                 )
                 if result.returncode == 0 and result.stdout.strip():
@@ -114,14 +112,28 @@ def detect_gpu():
     return gpu_info
 
 
-GPU_INFO = detect_gpu()
+# GPU 探测要起一次 wmic 子进程（冷启动 100ms 级）。原来在模块导入期就执行，
+# 于是"打开设置页/点开图片属性"这类根本不用 GPU 的路径也会付这笔时间。
+# 改成惰性：第一次需要时才探测，结果缓存。
+_GPU_INFO = None
+
+
+def get_gpu_info():
+    """惰性探测 GPU（结果缓存，多次调用只探测一次）。"""
+    global _GPU_INFO
+    if _GPU_INFO is None:
+        _GPU_INFO = detect_gpu()
+    return _GPU_INFO
 
 
 def get_hwaccel_args(use_gpu=True):
-    if not ENABLE_GPU or not GPU_INFO["available"] or not use_gpu:
+    if not ENABLE_GPU or not use_gpu:
+        return []
+    gpu = get_gpu_info()
+    if not gpu["available"]:
         return []
 
-    hwaccel = HWACCEL_METHOD if HWACCEL_METHOD != "auto" else GPU_INFO.get("hwaccel")
+    hwaccel = HWACCEL_METHOD if HWACCEL_METHOD != "auto" else gpu.get("hwaccel")
 
     if hwaccel == "cuda":
         return ["-hwaccel", "cuda"]
@@ -147,7 +159,8 @@ def _get_video_duration(path):
             find_tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", path
         ]
-        res = subprocess.run(duration_cmd, capture_output=True, text=True, timeout=3, **kwargs)
+        res = subprocess.run(duration_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=FFMPEG_TIMEOUT, **kwargs)
         return float(res.stdout.strip()) if res.stdout.strip() else 0
     except Exception:
         return 0
@@ -174,7 +187,8 @@ def get_video_info(path):
             "-show_entries", "stream=width,height,codec_name,avg_frame_rate,bit_rate:format=format_name,duration,bit_rate",
             "-of", "json", path,
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5, **kwargs)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=FFMPEG_TIMEOUT, **kwargs)
         if res.returncode != 0:
             return info
         data = _json.loads(res.stdout or "{}")
@@ -216,7 +230,9 @@ def _extract_frame(path, seek_time, use_gpu=True):
         hwaccel_args = get_hwaccel_args(use_gpu)
         ffmpeg_cmd = [find_tool("ffmpeg")] + hwaccel_args + ["-ss", str(seek_time), "-i", path,
                                                   "-vframes", "1", "-q:v", "2", "-f", "image2", "-y", tmp_path]
-        subprocess.run(ffmpeg_cmd, capture_output=True, timeout=5, **kwargs)
+        # 超时取配置项 FFMPEG_TIMEOUT（设置页可调）：慢盘/4K 源用 3~5 秒硬编码
+        # 会稳定抽帧失败，表现为「视频缩略图全空，但文件本身没问题」。
+        subprocess.run(ffmpeg_cmd, capture_output=True, timeout=FFMPEG_TIMEOUT, **kwargs)
         if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
             return tmp_path
     except Exception as e:

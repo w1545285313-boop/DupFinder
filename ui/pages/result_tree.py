@@ -183,7 +183,7 @@ class ResultTree(QTreeWidget):
             self._file_sizes.update(zip(paths, sizes))
 
         if not dup_groups:
-            info = QTreeWidgetItem(["🎉 未发现重复文件", "", "", ""])
+            info = QTreeWidgetItem(["未发现重复文件", "", "", ""])
             info.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.addTopLevelItem(info)
             self.expandAll()

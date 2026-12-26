@@ -20,11 +20,15 @@ from PyQt6.QtGui import QPixmap, QImage, QIcon, QKeySequence
 from core import config
 from core import frost_backdrops
 from core.cache_db import get_setting, set_setting
+from ..icons import bind_icon, icon
 from ..widgets.collapsible import CollapsibleSection
 from ..widgets.scroll_fade import ScrollFade
 from ..widgets.toast import Toast
 
 logger = logging.getLogger("dupfinder")
+
+# 背景缩略图缓存：单张生成 28-30ms，4 张 112ms，进程内只需算一次
+_THUMB_CACHE: dict = {}
 
 class SettingsPage(QWidget):
     # 主题变更（主窗口同步顶栏按钮文字）
@@ -74,6 +78,7 @@ class SettingsPage(QWidget):
 
     def __init__(self, app_cfg=None, theme_manager=None, parent=None):
         super().__init__(parent)
+        self._sections_ready = False
         self._cfg = app_cfg or config.load()
         self._tm = theme_manager
         self._backdrop_index = 0
@@ -86,18 +91,29 @@ class SettingsPage(QWidget):
         self._save_timer.setInterval(600)   # 连续改动合并成一次落盘
         self._save_timer.timeout.connect(self._autosave)
         self._build_ui()
-        self._bind_autosave()
-        self._load_from_cfg()
-        self._update_save_status()
+        # 分组是分拍建的：_bind_autosave / _load_from_cfg 在 _finish_build 里收尾
+
 
     # ------------------------------------------------------------- UI
+
+    # 每个分组一个图标名（对应 assets/icons 里的 SVG，v82 新绘，替代早前删掉的 emoji）
+    _SECTION_ICONS = {
+        "appearance": "palette",
+        "scan_opts": "sliders",
+        "cache": "database",
+        "gpu": "chip",
+        "delete": "trash",
+        "shortcuts": "keyboard",
+        "mouse": "mouse",
+        "skip": "folder-minus",
+    }
 
     def _mk_section(self, key: str, title: str) -> CollapsibleSection:
         """建一个折叠卡片并接入折叠状态持久化（键设置页独立命名空间）。"""
         if not hasattr(self, "_fold_sections"):
             self._fold_sections = {}
             self._fold_state_applied = False
-        sec = CollapsibleSection(title)
+        sec = CollapsibleSection(title, self._SECTION_ICONS.get(key, ""))
         sec.toggled.connect(
             lambda collapsed, k=key: self._on_section_toggled(k, collapsed))
         self._fold_sections[key] = sec
@@ -162,7 +178,7 @@ class SettingsPage(QWidget):
         hl = QVBoxLayout(head)
         hl.setContentsMargins(0, 16, 0, 10)
         hl.setSpacing(4)
-        title = QLabel("⚙️ 设置")
+        title = QLabel("设置")
         title.setProperty("role", "title")
         sub = QLabel("外观、扫描、缓存与操作习惯都在这里；改动保存后立即生效。")
         sub.setProperty("role", "caption")
@@ -222,13 +238,113 @@ class SettingsPage(QWidget):
         self._scroll.viewport().installEventFilter(self)
         self._sync_content_width()
 
+        # 8 个分组分拍构建：首帧只建前 2 个，其余每拍补 2 个。
+        # 一次性建完实测 552ms（掉 33 帧）；分拍后首帧落到 80ms 以内，
+        # 用户看到的是"设置页立刻出来、内容紧跟着长出来"。
+        self._section_builders = [
+            self._sec_appearance,
+            self._sec_scan_opts,
+            self._sec_cache,
+            self._sec_gpu,
+            self._sec_delete,
+            self._sec_shortcuts,
+            self._sec_mouse,
+            self._sec_skip,
+        ]
+        # 推迟到下一拍：_build_ui 只负责把页头 + 滚动容器立起来，
+        # 这样页面第一次 show 时 Qt 要 polish 的控件数最少（实测首帧 polish
+        # 从 160ms 降到 shell 的量级），分组内容随后一帧一个长出来。
+        QTimer.singleShot(0, self._build_sections_step)
+
+        # ---- 底部状态栏：改动自动落盘，这里只报状态 + 提供恢复默认 ----
+        footer = QFrame(objectName="SettingsFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(16, 8, 16, 8)
+        fl.setSpacing(8)
+        self._status = QLabel("所有更改已自动保存")
+        self._status.setProperty("role", "caption")
+        fl.addWidget(self._status)
+        fl.addStretch(1)
+        self.btn_reset = QPushButton("恢复默认")
+        bind_icon(self.btn_reset, "undo")
+        self.btn_reset.clicked.connect(self._reset_default)
+        fl.addWidget(self.btn_reset)
+        outer.addWidget(footer)
+
+    # ------------------------------------------------- 分组分批构建
+
+    def ensure_ready(self):
+        """把还没建的分组同步建完（给"构造后立刻取控件"的调用方/测试用）。
+
+        正常使用走分批驱动；这里只用于必须同步拿到控件的场合，
+        例如测试脚本或需要立刻读 theme_combo 值的代码。
+        """
+        while self._section_builders:
+            self._section_builders.pop(0)()
+        self._finish_build()
+        # 延后的两拍也补上，保证 _filter_units / 缩略图 / 折叠态都就绪
+        if getattr(self, "_filter_units", None) is None or not self._filter_units:
+            self._build_search_index()
+        self._fill_backdrop_thumbs()
+        self._apply_saved_folds()
+
+    def _build_sections_step(self):
+        """每拍建 1 个分组；建完转 _finish_build 收尾。
+
+        每拍之间留 16ms：一帧的时间，让事件循环能处理一次输入/绘制，
+        否则连续两拍会黏成一次 120ms 的冻结。
+        """
+        for _ in range(1):
+            if not self._section_builders:
+                break
+            self._section_builders.pop(0)()
+        if self._section_builders:
+            QTimer.singleShot(16, self._build_sections_step)
+        else:
+            self._finish_build()
+
+    def _finish_build(self):
+        if getattr(self, "_finished", False):
+            return
+        self._finished = True
+        """全部分组到位：补尾部节点、建搜索索引、载配置、置就绪标志。"""
+        lay = self._body.layout()
+        # 搜索无匹配时的提示（平时隐藏，不占位）
+        self._no_match = QLabel("没有匹配的设置项，换个关键词试试")
+        self._no_match.setProperty("role", "placeholder")
+        self._no_match.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._no_match.setVisible(False)
+        lay.addWidget(self._no_match)
+        lay.addStretch(1)
+        self._bind_autosave()
+        self._load_from_cfg()
+        self._update_save_status()
+        self._sections_ready = True
+        # 剩下三件事各自延后一拍/两拍：搜索索引 63ms、折叠复位 83ms、缩略图 112ms。
+        # 挤在同一帧就是又一个 250ms 的冻结，摊开之后每帧只做一件。
+        QTimer.singleShot(0, self._build_search_index)
+        QTimer.singleShot(0, self._fill_backdrop_thumbs)
+        QTimer.singleShot(32, self._apply_saved_folds)
+
+    def _build_search_index(self):
+        """搜索过滤单元 + 每个控件的文本缓存（首次搜索才用得到）。"""
+        self._filter_units = {key: self._flatten_content(sec)
+                              for key, sec in self._fold_sections.items()}
+        self._blob = {id(w): self._search_blob(w)
+                      for units in self._filter_units.values() for w in units}
+        # 索引建好前用户可能已经打了字（那几次 _apply_filter 被守卫挡掉），这里重放一次
+        text = self._search.text().strip() if hasattr(self, "_search") else ""
+        if text:
+            self._apply_filter(text)
+
+    def _sec_appearance(self):
         # ---- 外观 ----
-        group_app = self._mk_section("appearance", "🎨 外观")
+        group_app = self._mk_section("appearance", "外观")
         self.theme_combo = QComboBox()
-        self.theme_combo.addItem("🌙 深色", "dark")
-        self.theme_combo.addItem("☀️ 浅色", "light")
-        self.theme_combo.addItem("❄️ 毛玻璃·浅", "frost_light")
-        self.theme_combo.addItem("❄️ 毛玻璃·深", "frost_dark")
+        self.theme_combo.addItem("深色", "dark")
+        self.theme_combo.addItem("浅色", "light")
+        self.theme_combo.addItem("毛玻璃 · 浅", "frost_light")
+        self.theme_combo.addItem("毛玻璃 · 深", "frost_dark")
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
         group_app.content_layout().addWidget(self._row("主题", self.theme_combo))
 
@@ -250,7 +366,8 @@ class SettingsPage(QWidget):
             btn.setFixedSize(56, 40)
             btn.setIconSize(btn.size())
             btn.setToolTip(frost_backdrops.name(i))
-            btn.setIcon(self._backdrop_thumb(i))
+            # 缩略图延后到首帧之后补（_fill_backdrop_thumbs）：单张 28ms×4=112ms，
+            # 没必要挡在页面刚出现的那一帧里
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._backdrop_group.addButton(btn, i)
             self._backdrop_buttons.append(btn)
@@ -258,11 +375,12 @@ class SettingsPage(QWidget):
         bg_row.addStretch(1)
         self._backdrop_group.idClicked.connect(self._on_backdrop_picked)
         group_app.content_layout().addWidget(self._row("内置背景", bg_wrap, wide=True))
-        lay.addWidget(group_app)
+        self._body.layout().addWidget(group_app)
         self._appearance_sec = group_app
 
+    def _sec_scan_opts(self):
         # ---- 扫描选项 ----
-        group_scan = self._mk_section("scan_opts", "🔍 扫描选项")
+        group_scan = self._mk_section("scan_opts", "扫描选项")
         self.threads_spin = QSpinBox()
         self.threads_spin.setRange(1, config.DEFAULT_CONFIG["MAX_THREADS"])
         group_scan.content_layout().addWidget(
@@ -272,20 +390,22 @@ class SettingsPage(QWidget):
         group_scan.content_layout().addWidget(self._check_row(self.ahash_check))
         self.incr_check = QCheckBox("增量扫描（缓存复用，第二次更快）")
         group_scan.content_layout().addWidget(self._check_row(self.incr_check))
-        lay.addWidget(group_scan)
+        self._body.layout().addWidget(group_scan)
 
+    def _sec_cache(self):
         # ---- 缓存 ----
-        group_cache = self._mk_section("cache", "💾 缓存")
+        group_cache = self._mk_section("cache", "缓存")
         self.thumb_cache_spin = QSpinBox()
         self.thumb_cache_spin.setRange(10, 10000)
         self.thumb_cache_spin.setSingleStep(50)
         group_cache.content_layout().addWidget(
             self._row("缩略图缓存上限（张）", self.thumb_cache_spin,
                       hint="内存中保留的缩略图数量，越大滚动预览越顺滑、占用越高"))
-        lay.addWidget(group_cache)
+        self._body.layout().addWidget(group_cache)
 
+    def _sec_gpu(self):
         # ---- GPU / 硬件加速 ----
-        group_gpu = self._mk_section("gpu", "⚡ GPU / 硬件加速")
+        group_gpu = self._mk_section("gpu", "GPU / 硬件加速")
         self.gpu_check = QCheckBox("启用 GPU（TensorFlow / 视频解码）")
         group_gpu.content_layout().addWidget(self._check_row(self.gpu_check))
         self.gpu_type_combo = QComboBox()
@@ -295,10 +415,11 @@ class SettingsPage(QWidget):
         self.hwaccel_combo.addItems(["auto", "cuda", "dxva2", "qsv"])
         group_gpu.content_layout().addWidget(
             self._row("视频硬解方式", self.hwaccel_combo))
-        lay.addWidget(group_gpu)
+        self._body.layout().addWidget(group_gpu)
 
+    def _sec_delete(self):
         # ---- 删除方式 ----
-        group_del = self._mk_section("delete", "🗑️ 删除方式（全局生效）")
+        group_del = self._mk_section("delete", "删除方式（全局生效）")
         del_wrap = QWidget()
         dl = QHBoxLayout(del_wrap)
         dl.setContentsMargins(0, 0, 0, 0)
@@ -312,10 +433,11 @@ class SettingsPage(QWidget):
         dl.addWidget(self.del_permanent)
         dl.addStretch(1)
         group_del.content_layout().addWidget(del_wrap)
-        lay.addWidget(group_del)
+        self._body.layout().addWidget(group_del)
 
+    def _sec_shortcuts(self):
         # ---- 快捷键 ----
-        group_sc = self._mk_section("shortcuts", "⌨️ 快捷键（编辑/选择 + 结果操作）")
+        group_sc = self._mk_section("shortcuts", "快捷键（编辑/选择 + 结果操作）")
         scl = QVBoxLayout()
         scl.setContentsMargins(0, 0, 0, 0)
         scl.setSpacing(6)
@@ -343,13 +465,14 @@ class SettingsPage(QWidget):
         self.sc_table.cellClicked.connect(self._on_shortcut_cell_clicked)
         scl.addWidget(self.sc_table)
         group_sc.content_layout().addLayout(scl)
-        lay.addWidget(group_sc)
+        self._body.layout().addWidget(group_sc)
         # 捕获按键：事件过滤器覆盖表格本体及其 viewport
         self.sc_table.installEventFilter(self)
         self.sc_table.viewport().installEventFilter(self)
 
+    def _sec_mouse(self):
         # ---- 鼠标操作 ----
-        group_mouse = self._mk_section("mouse", "🖱️ 鼠标操作（结果列表）")
+        group_mouse = self._mk_section("mouse", "鼠标操作（结果列表）")
         self._mouse_combos = {}
         for mid, label in self._MOUSE_DEFS:
             cb = QComboBox()
@@ -362,10 +485,11 @@ class SettingsPage(QWidget):
         hint.setProperty("role", "caption")
         hint.setWordWrap(True)
         group_mouse.content_layout().addWidget(hint)
-        lay.addWidget(group_mouse)
+        self._body.layout().addWidget(group_mouse)
 
+    def _sec_skip(self):
         # ---- 排除目录 ----
-        group_skip = self._mk_section("skip", "🚫 排除目录（重启扫描后生效）")
+        group_skip = self._mk_section("skip", "排除目录（重启扫描后生效）")
         self.skip_list = QListWidget()
         self.skip_list.setMaximumHeight(120)
         group_skip.content_layout().addWidget(self.skip_list)
@@ -374,44 +498,18 @@ class SettingsPage(QWidget):
         skip_row.setSpacing(6)
         self.skip_edit = QLineEdit()
         self.skip_edit.setPlaceholderText("输入要排除的目录名…")
-        btn_add = QPushButton("➕ 添加")
+        btn_add = QPushButton("添加")
+        bind_icon(btn_add, "plus")
         btn_add.clicked.connect(self._add_skip_dir)
-        btn_del = QPushButton("➖ 移除选中")
+        btn_del = QPushButton("移除选中")
+        bind_icon(btn_del, "minus")
         btn_del.clicked.connect(self._remove_skip_dir)
         skip_row.addWidget(self.skip_edit, 1)
         skip_row.addWidget(btn_add)
         skip_row.addWidget(btn_del)
         group_skip.content_layout().addLayout(skip_row)
-        lay.addWidget(group_skip)
+        self._body.layout().addWidget(group_skip)
 
-        # 搜索无匹配时的提示（平时隐藏，不占位）
-        self._no_match = QLabel("没有匹配的设置项，换个关键词试试")
-        self._no_match.setProperty("role", "placeholder")
-        self._no_match.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._no_match.setVisible(False)
-        lay.addWidget(self._no_match)
-
-        lay.addStretch(1)
-
-        # ---- 底部状态栏：改动自动落盘，这里只报状态 + 提供恢复默认 ----
-        footer = QFrame(objectName="SettingsFooter")
-        fl = QHBoxLayout(footer)
-        fl.setContentsMargins(16, 8, 16, 8)
-        fl.setSpacing(8)
-        self._status = QLabel("所有更改已自动保存")
-        self._status.setProperty("role", "caption")
-        fl.addWidget(self._status)
-        fl.addStretch(1)
-        self.btn_reset = QPushButton("↩️ 恢复默认")
-        self.btn_reset.clicked.connect(self._reset_default)
-        fl.addWidget(self.btn_reset)
-        outer.addWidget(footer)
-
-        # 搜索过滤单元：每个分组的正文控件（含子布局里的控件）
-        self._filter_units = {key: self._flatten_content(sec)
-                              for key, sec in self._fold_sections.items()}
-        self._blob = {id(w): self._search_blob(w)
-                      for units in self._filter_units.values() for w in units}
 
 
     # ------------------------------------------------------------- 搜索过滤
@@ -458,6 +556,10 @@ class SettingsPage(QWidget):
         return " ".join(p for p in parts if p).lower()
 
     def _apply_filter(self, text: str):
+        if not getattr(self, "_sections_ready", False):
+            return   # 分组还没建完
+        if not getattr(self, "_filter_units", None):
+            return   # 索引还没建完（延后一拍），下一拍搜索会重新触发
         """按关键词过滤设置项：命中行显示、未命中的隐藏，命中分组自动展开。"""
         q = (text or "").strip().lower()
         any_hit = False
@@ -496,18 +598,28 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------- 自动保存
 
     def _bind_autosave(self):
-        """所有控件改动 → 去抖后自动落盘（不再需要手动点保存）。"""
+        """所有控件改动 → 去抖后自动落盘（不再需要手动点保存）。
+
+        分组是分批建出来的，这个函数会被调用多次，用 _as_bound 标记去重，
+        否则同一个控件会挂上多条连接（去抖能兜住重复落盘，但没必要）。
+        """
+        def bind(obj, sig):
+            if getattr(obj, "_as_bound", False):
+                return
+            obj._as_bound = True
+            sig.connect(self._on_changed)
+
         for cb in self.findChildren(QComboBox):
-            cb.currentIndexChanged.connect(self._on_changed)
+            bind(cb, cb.currentIndexChanged)
         for sb in self.findChildren(QSpinBox):
-            sb.valueChanged.connect(self._on_changed)
+            bind(sb, sb.valueChanged)
         for ck in self.findChildren(QCheckBox):
-            ck.toggled.connect(self._on_changed)
+            bind(ck, ck.toggled)
         for rb in self.findChildren(QRadioButton):
-            rb.toggled.connect(self._on_changed)
+            bind(rb, rb.toggled)
         model = self.skip_list.model()
-        model.rowsInserted.connect(self._on_changed)
-        model.rowsRemoved.connect(self._on_changed)
+        bind(model, model.rowsInserted)
+        bind(model, model.rowsRemoved)
 
     def _on_changed(self, *_args):
         if self._loading:
@@ -522,11 +634,16 @@ class SettingsPage(QWidget):
     def _autosave(self):
         """写入配置并把变更广播给其它页面（幂等，重复触发无副作用）。"""
         self._cfg.update(self._collect_updates())
-        config.save(self._cfg)
+        ok = config.save(self._cfg)
         self.shortcuts_changed.emit(dict(self._cfg.get("SHORTCUTS") or {}))
         self.mouse_actions_changed.emit(dict(self._cfg.get("MOUSE_ACTIONS") or {}))
         self._update_appearance_summary()
-        self._update_save_status()
+        if ok:
+            self._update_save_status()
+        else:
+            # 写盘失败（目录只读/磁盘满/被安全软件拦）必须当场说，否则用户改了设置、
+            # 重启后全部回退，会以为程序"自己乱改配置"。
+            self._status.setText("保存失败：配置未能写入磁盘（详见日志），本次改动重启后会丢失")
 
     # ------------------------------------------------------------- 载入 / 保存
 
@@ -587,13 +704,28 @@ class SettingsPage(QWidget):
 
     @staticmethod
     def _backdrop_thumb(index):
-        """背景缩略图 → QIcon（PIL preview 转 QImage）。"""
+        """背景缩略图 → QIcon（PIL preview 转 QImage）。
+
+        实测单张 28-30ms（PIL 读图 + 缩放），4 张就是 112ms，而且每次进设置页
+        都重算一遍。按序号缓存，进程内只付一次；首次那四张也延后到首帧之后再算。
+        """
+        hit = _THUMB_CACHE.get(int(index))
+        if hit is not None:
+            return hit
         pil = frost_backdrops.preview(index, 56, 40)
         if pil is None:
             return QIcon()
         data = pil.tobytes("raw", "RGB")
         img = QImage(data, 56, 40, 56 * 3, QImage.Format.Format_RGB888).copy()
-        return QIcon(QPixmap.fromImage(img))
+        icon = QIcon(QPixmap.fromImage(img))
+        _THUMB_CACHE[int(index)] = icon
+        return icon
+
+    def _fill_backdrop_thumbs(self):
+        """把外观组 4 个背景按钮的缩略图补上（延后到首帧之后）。"""
+        for i, btn in enumerate(self._backdrop_buttons):
+            if btn.icon().isNull():
+                btn.setIcon(self._backdrop_thumb(i))
 
     def _select_backdrop(self, index):
         """选中某张背景（高亮按钮）。"""
@@ -682,7 +814,8 @@ class SettingsPage(QWidget):
         if obj is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
             self._sync_content_width()
         # 表格聚焦时捕获按键（含 viewport 层级）
-        if obj in (self.sc_table, self.sc_table.viewport()) \
+        sc = getattr(self, "sc_table", None)   # 分批构建期间可能还没建
+        if sc is not None and obj in (sc, sc.viewport()) \
                 and event.type() == QEvent.Type.KeyPress:
             if self._capture_row is not None:
                 self._handle_capture(event)
@@ -746,8 +879,10 @@ class SettingsPage(QWidget):
             self._cfg[k] = v
         config.save(self._cfg)
         self._load_from_cfg()
-        # 主题按默认值回退到深色
-        self._apply_theme("dark")
+        # 主题跟着 DEFAULT_CONFIG["THEME"] 回退，不能写死 "dark"：
+        # 默认值其实是 frost_light，写死深色会让"界面深色 / 配置毛玻璃浅"打起来，
+        # 重启又跳回去，期间任何一次自动保存都会把当前深色悄悄丢掉。
+        self._apply_theme(config.DEFAULT_CONFIG.get("THEME", "frost_light"))
         self._update_save_status()
         Toast.popup(self.window(), "已恢复默认设置", "success")
 
@@ -774,12 +909,15 @@ class SettingsPage(QWidget):
         self._appearance_sec.set_summary(self._THEME_NAMES.get(key, ""))
 
     def _apply_theme(self, theme):
-        if self._tm is not None:
-            self._tm.apply(theme)
+        # 主题切换只发信号，由 MainWindow.set_theme 统一负责（重建窗口壳 + 快照交叉淡化）。
+        # 以前这里还先调了一次 self._tm.apply(theme) 带动画，结果一次切换刷两遍全量 QSS，
+        # 而且那个动画会把毛玻璃底色的 alpha 抹掉（见 theme_manager._lerp_color 注释）。
         self.theme_changed.emit(theme)
 
     def page_activated(self):
         """切到本页时重载配置（可能被其他页面/外部修改）。"""
+        if not getattr(self, "_sections_ready", False):
+            return   # 首进时分组还在分拍构建，_finish_build 会自己载入
         self._cfg = config.load()
         self._load_from_cfg()
         self._apply_saved_folds()
