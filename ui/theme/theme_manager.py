@@ -134,6 +134,21 @@ class ThemeManager:
         # 任何用 widget.palette() 取主题色的自绘控件都会显示上一套主题的颜色。
         _apply_palette(self._app, palette)
         params = dict(palette)
+        # 与 ResultTree.row_band 同源的主题强调色色带（18% 选中 / 7% 悬停），避免灰底选中
+        pc = QColor(palette["primary"])
+        params["sel_band_bg"] = f"rgba({pc.red()}, {pc.green()}, {pc.blue()}, {round(255 * 0.18)})"
+        params["sel_hover_bg"] = f"rgba({pc.red()}, {pc.green()}, {pc.blue()}, {round(255 * 0.07)})"
+        # 普通 QDialog 没有 WA_TranslucentBackground，不能把带 alpha 的 $background 直接刷上去
+        # （会叠在系统灰底上变成 #D6D6D9 脏灰）。改用 surface 实色混入少量主题主色，保证各主题都不偏原生灰。
+        sc = QColor(palette["surface"])
+        dark_surface = sc.lightness() < 128
+        ratio = 0.10 if dark_surface else 0.07
+        dc = QColor(
+            round(sc.red() * (1 - ratio) + pc.red() * ratio),
+            round(sc.green() * (1 - ratio) + pc.green() * ratio),
+            round(sc.blue() * (1 - ratio) + pc.blue() * ratio),
+        )
+        params["dialog_bg"] = dc.name()
         # 设计 token（间距/圆角/字号）：QSS 只写语义档位，数值统一从这里来
         params.update(tokens.qss_params())
         # 勾选/单选指示器的矢量图形（QSS 无法画勾，用白色 SVG 叠在主题色底上）

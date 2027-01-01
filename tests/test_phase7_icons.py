@@ -122,6 +122,12 @@ def main():
 
     win.close()
     win._pages["scan"].thumb_manager.shutdown()
+    # close() 只是隐藏；局部变量表里的 win/tm/app 若在函数返回时按非父子顺序析构，
+    # 会偶发在 QApplication 销毁后才释放子控件，触发 0xC0000005。
+    win.deleteLater()
+    app.processEvents()
+    del win
+    app.processEvents()
     try:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     except Exception:

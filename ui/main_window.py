@@ -221,7 +221,7 @@ class MainWindow(QMainWindow):
         self.nav_list.itemClicked.connect(self._on_nav_item_clicked)
         lay.addWidget(self.nav_list, 1)
 
-        ver = QLabel("v2.2 · PyQt6")
+        ver = QLabel("v2.3 · PyQt6")
         ver.setProperty("role", "caption")
         ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sidebar_ver = ver

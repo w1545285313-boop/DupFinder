@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QComboBox, QSpinBox, QCheckBox, QFileDialog, QMessageBox,
     QFrame, QSplitter, QLineEdit, QDialog, QMenu, QToolButton, QSizePolicy,
+    QGraphicsOpacityEffect,
 )
 
 from core import config, deps
@@ -152,7 +153,7 @@ class ScanPage(DropPathsMixin, QWidget):
         # 右键菜单删除请求（路径列表 + 方式 recycle/permanent）→ 回收站删除/永久删除 + 撤销记账
         self.result_tree.delete_requested.connect(self._delete_files)
 
-        # 右侧预览区交互：悬停放大 / 离开收起 / 单击放大预览（大图内可前后切换）
+        # 右侧预览区交互：悬停放大 / 离开收起 / 双击放大预览（大图内可前后切换）
         self.preview_panel.set_image_callbacks(
             on_hover=self._on_img_hover,
             on_leave=self._on_img_leave,
@@ -566,14 +567,21 @@ class ScanPage(DropPathsMixin, QWidget):
         # 尺寸用 setFixedSize 固定（手动 move 的控件几何由 sizeHint 决定，
         # QSS 的 min/max 宽高约束不作用于 move 定位的几何）。
         self._top_btn = QPushButton("", wrap)
-        bind_icon(self._top_btn, "arrow-up")
-        self._top_btn.setIconSize(QSize(18, 18))
+        self._top_btn.setObjectName("BackToTop")
+        bind_icon(self._top_btn, "arrow-up", color="#FFFFFF")
+        self._top_btn.setIconSize(QSize(16, 16))
         self._top_btn.setProperty("role", "floattop")
-        self._top_btn.setToolTip("返回顶部")
-        self._top_btn.setFixedSize(44, 44)
+        self._top_btn.setToolTip("返回顶部（半透明显示，悬停变实）")
+        self._top_btn.setFixedSize(38, 38)
+        # 常驻整体透明度：默认 0.58，悬停 0.92，尽量透出底下的文字/卡片。
+        # 只有 38×38 的小按钮带 effect，开销可忽略。
+        self._top_btn_eff = QGraphicsOpacityEffect(self._top_btn)
+        self._top_btn_eff.setOpacity(0.58)
+        self._top_btn.setGraphicsEffect(self._top_btn_eff)
         self._top_btn.setVisible(False)
         self._top_btn.clicked.connect(self._scroll_to_top)
         self._top_btn.raise_()
+        self._top_btn.installEventFilter(self)
         wrap.installEventFilter(self)
         return wrap
 
@@ -1172,6 +1180,11 @@ class ScanPage(DropPathsMixin, QWidget):
     # ------------------------------------------------------------- 悬浮预览
 
     def eventFilter(self, obj, event):
+        if obj is getattr(self, "_top_btn", None):
+            if event.type() == QEvent.Type.Enter:
+                self._top_btn_eff.setOpacity(0.92)
+            elif event.type() == QEvent.Type.Leave:
+                self._top_btn_eff.setOpacity(0.58)
         if obj is self._result_wrap and event.type() == QEvent.Type.Resize:
             # 布局尺寸变化后重定位悬浮按钮（singleShot 确保 splitter geometry 已更新）
             QTimer.singleShot(0, self._position_top_btn)
@@ -1225,21 +1238,26 @@ class ScanPage(DropPathsMixin, QWidget):
         self._preview_popup.hide_preview()
 
     def _open_large_preview(self, path):
-        """单击预览图 → 打开大图预览；大图内支持前后切换（同一预览区全部图片）。"""
+        """双击预览图 → 打开大图预览；大图内支持前后切换（同一预览区全部图片）。"""
         if path:
+            self._preview_popup.hide_now()   # 避免悬浮大图压在对话框上
             paths = self.preview_panel.ordered_paths()
             try:
                 start = paths.index(path)
             except ValueError:
                 start = 0
-            motion.exec_fade(LargePreviewDialog(paths or [path], start, self))
+            dlg = LargePreviewDialog(paths or [path], start, self)
+            try:
+                motion.exec_fade(dlg)
+            finally:
+                dlg.deleteLater()
 
     # ---- 双栏滚动联动（直接按"顶部内容像素偏移"对等映射，组边界任意位置精确对齐） ----
 
     def _update_top_button(self, value):
         """滚动超过阈值才显示返回顶部悬浮按钮（滚动条 value 即顶部内容偏移）。"""
         if getattr(self, "_top_btn", None) is not None:
-            self._top_btn.setVisible(value > 120)
+            self._top_btn.setVisible(value > 240)
 
     def _position_top_btn(self):
         """悬浮按钮定位到左树（结果树）右下角。
@@ -1254,7 +1272,7 @@ class ScanPage(DropPathsMixin, QWidget):
         if w <= 0:
             return
         tl = self.result_tree.mapTo(self._result_wrap, QPoint(0, 0))
-        b.move(tl.x() + w - b.width() - 12, tl.y() + h - b.height() - 12)
+        b.move(tl.x() + w - b.width() - 10, tl.y() + h - b.height() - 10)
 
     def _scroll_to_top(self):
         """点击返回顶部：左右两栏滚动同步回到顶部。"""
@@ -1319,7 +1337,10 @@ class ScanPage(DropPathsMixin, QWidget):
             return
         dlg = MediaCompareDialog(self)
         dlg.set_files(paths)
-        motion.exec_fade(dlg)
+        try:
+            motion.exec_fade(dlg)
+        finally:
+            dlg.deleteLater()
 
     def _on_media_info_compare(self):
         """打开独立大窗口的 MediaInfo 风格详细对比（最多 5 个文件）。"""
@@ -1337,9 +1358,12 @@ class ScanPage(DropPathsMixin, QWidget):
         if self.result_tree.last_result() is None:
             return
         dlg = SelectionDialog(self)
-        if motion.exec_fade(dlg) != QDialog.DialogCode.Accepted:
+        code = motion.exec_fade(dlg)
+        if code != QDialog.DialogCode.Accepted:
+            dlg.deleteLater()
             return
         strategy, threshold = dlg.result_strategy()
+        dlg.deleteLater()
         to_del, to_keep = self.result_tree.apply_keep_strategy(strategy, threshold)
         if not to_del:
             Toast.popup(self, "没有可删除的文件", "info")
@@ -1591,7 +1615,11 @@ class ScanPage(DropPathsMixin, QWidget):
         if not self._unreadable_items:
             Toast.popup(self, "没有不可读文件", "info")
             return
-        UnreadableDialog(self._unreadable_items, self).exec()
+        dlg = UnreadableDialog(self._unreadable_items, self)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def _export_result(self):
         if self.result_tree.last_result() is None:

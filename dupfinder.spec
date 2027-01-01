@@ -53,6 +53,8 @@ a = Analysis(
     binaries=binaries,
     datas=[
         (str(ROOT / "assets" / "icons"), "assets/icons"),
+        (str(ROOT / "assets" / "app.ico"), "assets"),
+        (str(ROOT / "assets" / "app_icon.png"), "assets"),
         (str(ROOT / "ui" / "theme" / "qss"), "ui/theme/qss"),
     ],
     hiddenimports=[

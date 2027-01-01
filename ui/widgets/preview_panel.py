@@ -3,15 +3,18 @@
 
 从左到右铺，放不下自动换行。每个缩略图：
 - 悬停：高亮描边动画 + 触发放大悬浮预览；
-- 单击：选中高亮动画；
+- 单击：不选中（预览区不参与结果选择）；
 - 双击：打开大图预览对话框。
 并提供与左侧结果树联动的滚动定位（按组 key）。
 """
 import os
+import subprocess
+import sys
 import threading
+from collections import OrderedDict
 
 from PyQt6.QtCore import (
-    QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
+    QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPalette,
@@ -19,14 +22,16 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QScrollArea, QWidget, QFrame, QVBoxLayout, QLabel, QLayout,
-    QDialog, QPushButton, QHBoxLayout, QSizeGrip,
+    QDialog, QPushButton, QHBoxLayout, QSizeGrip, QComboBox, QCheckBox,
 )
 
-from ..icons import icon as _icon
+from ..icons import icon as _icon, bind_icon
 from ..motion import FAST_MS, fade_in
-from ..utils import load_preview_qimage
+from ..utils import load_preview_qimage, pil_to_qimage
+from core.fileutils import IMAGE_EXTS, VIDEO_EXTS
 from .scroll_fade import ScrollFade
 from .skeleton import SkeletonBlock
+from .toast import Toast
 from .soft_card import paint_glow, paint_card, start_breathing
 
 THUMB = 96          # 每张预览图边长
@@ -99,7 +104,7 @@ class FlowLayout(QLayout):
 
 
 class ThumbCell(QFrame):
-    """单张可交互缩略图：悬停高亮动画 + 单击放大预览 + 双击放大预览。"""
+    """单张交互缩略图：悬停预览，双击放大；不保留选中状态。"""
 
     def __init__(self, path, on_hover=None, on_leave=None, on_click=None, parent=None):
         super().__init__(parent)
@@ -121,11 +126,11 @@ class ThumbCell(QFrame):
         self._skel.raise_()
 
         self._highlight = 0.0
-        self._selected = False
+        self._hovering = False
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(FAST_MS)
         self._anim.valueChanged.connect(self._on_anim)
-        self.setToolTip(path)
+        self.setToolTip(f"{path}\n双击放大查看")
 
     # ---- 图片 ----
     def _set_img(self, pm):
@@ -159,35 +164,42 @@ class ThumbCell(QFrame):
     # ---- 鼠标事件 ----
     def enterEvent(self, event):
         self._hovering = True
-        if not self._selected:
-            self.animate_to(0.85)
+        self.animate_to(0.85)
         if self._on_hover is not None:
             self._on_hover(self.path, self._global_pos())
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovering = False
-        if not self._selected:
-            self.animate_to(0.0)
+        self.animate_to(0.0)
         if self._on_leave is not None:
             self._on_leave(self.path)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
+        # 预览图不参与结果选择；左键单击也不抢在大图对话框之前弹模态窗口。
+        # 必须 accept 而不交 super()，否则事件忽略后会往父控件传播。
         if event.button() == Qt.MouseButton.LeftButton:
-            self._selected = True
             self.animate_to(1.0)
-            # 单击左键 → 放大查看
-            if self._on_click is not None:
-                self._on_click(self.path)
+            event.accept()
+            return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            if not self._hovering:
+                self.animate_to(0.0)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._selected = True
             self.animate_to(1.0)
             if self._on_click is not None:
                 self._on_click(self.path)
+            event.accept()
+            return
         super().mouseDoubleClickEvent(event)
 
     def _global_pos(self):
@@ -207,41 +219,300 @@ class ThumbCell(QFrame):
             p.end()
 
 
-class LargePreviewDialog(QDialog):
-    """点击缩略图后的大图预览：后台线程解码，不阻塞界面；支持前后切换预览图。
+class _CanvasPane(QWidget):
+    """自绘缩放/平移视口：QLabel 只放已缩放缓冲位图，拖动时仅 move()，不每帧重采样。
 
-    解码期间用主题感知骨架块占位（替代“加载中…”文本），就绪后淡入实图。
-
-    外观（v63）：无边框圆角卡片，底色随主题（surface→background 竖向渐变），
-    顶部自绘标题区（文件名 + 序号 + 关闭），图区是带描边的浅色"画框"渐变，
-    不再是一整片系统灰底。
+    手势：滚轮围绕光标缩放；左键/中键按住拖动平移；双击在适配与 1:1 之间切换。
     """
 
-    # 后台线程解码完成 → 回主线程渲染（QPixmap/控件操作不可在子线程做）
-    # 带上令牌：快速前后切换时丢弃过期结果，避免旧图覆盖新图
-    _decoded = pyqtSignal(int, object)
+    viewChanged = pyqtSignal(float, float, float)   # zoom(相对原图像素), center_x_ratio, center_y_ratio
 
-    RADIUS = 14          # 卡片圆角
-    HEAD_H = 56          # 顶部标题区高度（也是拖拽热区）
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pm = None
+        self._mode = "fit"          # "fit" | "manual"
+        self._zoom = 1.0
+        self._pan_x = 0.0           # 相对默认居中位置的额外像素偏移
+        self._pan_y = 0.0
+        self._drag = None
+        self.setMinimumSize(280, 240)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setToolTip("滚轮缩放（以光标为中心） · 按住左键拖动平移 · 双击切换适配 / 1:1")
+
+        self.image = QLabel(self)
+        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.image.setScaledContents(False)
+
+        self._skel = SkeletonBlock(self, radius=8)
+        self._skel.hide()
+        self._msg = QLabel("", self)
+        self._msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._msg.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._msg.hide()
+
+    # ---------------------------------------------------------- 尺寸与位置
+
+    def _fit_scale(self):
+        if self._pm is None or self._pm.isNull() or self.width() <= 0 or self.height() <= 0:
+            return 1.0
+        # 适配 = 铺满当前画框；需要看原始锐利像素时切 1:1
+        return min(self.width() / self._pm.width(), self.height() / self._pm.height())
+
+    def current_scale(self):
+        return self._fit_scale() if self._mode == "fit" else self._zoom
+
+    def zoom_text(self):
+        return "适配" if self._mode == "fit" else f"{round(self._zoom * 100)}%"
+
+    def _dims(self):
+        if self._pm is None or self._pm.isNull():
+            return 0, 0
+        z = self.current_scale()
+        return max(1, round(self._pm.width() * z)), max(1, round(self._pm.height() * z))
+
+    def _clamp_pan(self):
+        dw, dh = self._dims()
+        lx = max(0.0, (dw - self.width()) / 2.0) + 24.0 if dw > 0 else 0.0
+        ly = max(0.0, (dh - self.height()) / 2.0) + 24.0 if dh > 0 else 0.0
+        self._pan_x = max(-lx, min(lx, self._pan_x))
+        self._pan_y = max(-ly, min(ly, self._pan_y))
+
+    def _refresh_label(self, resample=True):
+        if self._pm is None or self._pm.isNull():
+            self.image.clear()
+            return
+        dw, dh = self._dims()
+        if resample or self.image.pixmap() is None:
+            scaled = self._pm.scaled(dw, dh, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            self.image.setPixmap(scaled)
+        else:
+            self.image.setGeometry(self._left_top()[0], self._left_top()[1], dw, dh)
+        self._apply_geometry()
+
+    def _left_top(self):
+        dw, dh = self._dims()
+        left = round((self.width() - dw) / 2.0 + self._pan_x)
+        top = round((self.height() - dh) / 2.0 + self._pan_y)
+        return left, top
+
+    def _apply_geometry(self):
+        dw, dh = self._dims()
+        left, top = self._left_top()
+        self.image.setGeometry(left, top, dw, dh)
+        self.image.show()
+
+    def _center_ratio(self):
+        dw, dh = self._dims()
+        if dw <= 0 or dh <= 0:
+            return 0.5, 0.5
+        left, top = self._left_top()
+        cx = (self.width() / 2.0 - left) / dw
+        cy = (self.height() / 2.0 - top) / dh
+        return max(0.0, min(1.0, cx)), max(0.0, min(1.0, cy))
+
+    def _emit_view(self):
+        cx, cy = self._center_ratio()
+        self.viewChanged.emit(self.current_scale(), cx, cy)
+
+    def reposition_overlays(self):
+        w, h = self.width(), self.height()
+        sw, sh = max(120, int(w * 0.44)), max(80, int(h * 0.32))
+        self._skel.setGeometry((w - sw) // 2, (h - sh) // 2, sw, sh)
+        self._msg.setGeometry(16, max(0, h // 2 - 22), max(10, w - 32), 44)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pal = self.palette()
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        fill = pal.color(QPalette.ColorRole.Base)
+        p.setBrush(fill)
+        p.setPen(QPen(pal.color(QPalette.ColorRole.Mid), 1))
+        p.drawRoundedRect(r, 8, 8)
+        p.end()
+
+    # ---------------------------------------------------------- 对外控制
+
+    def set_loading(self):
+        self._skel.show()
+        self._skel.raise_()
+        self.reposition_overlays()
+        self._msg.hide()
+        self.image.hide()
+
+    def clear_to_message(self, text):
+        self._pm = None
+        self.image.clear()
+        self.image.hide()
+        self._skel.hide()
+        self._msg.setText(text)
+        self._msg.show()
+        self._msg.raise_()
+
+    def set_pixmap(self, pm):
+        self._pm = pm
+        self._skel.hide()
+        self._msg.hide()
+        self._pan_x = self._pan_y = 0.0
+        self._refresh_label(resample=True)
+        self._emit_view()
+
+    def set_fit(self):
+        self._mode = "fit"
+        self._pan_x = self._pan_y = 0.0
+        self._refresh_label(resample=True)
+        self._emit_view()
+
+    def set_one_to_one(self, anchor=None):
+        self._set_manual_zoom(1.0, anchor)
+
+    def _set_manual_zoom(self, z, anchor=None):
+        z = max(0.05, min(32.0, float(z)))
+        if self._pm is None or self._pm.isNull():
+            self._mode = "manual"
+            self._zoom = z
+            return
+        old_dw, old_dh = self._dims()
+        old_left, old_top = self._left_top()
+        ax, ay = (self.width() / 2.0, self.height() / 2.0) if anchor is None else anchor
+        rx = (ax - old_left) / max(1, old_dw)
+        ry = (ay - old_top) / max(1, old_dh)
+
+        self._mode = "manual"
+        self._zoom = z
+        new_dw, new_dh = self._dims()
+        new_left = ax - rx * new_dw
+        new_top = ay - ry * new_dh
+        self._pan_x = new_left - (self.width() - new_dw) / 2.0
+        self._pan_y = new_top - (self.height() - new_dh) / 2.0
+        self._clamp_pan()
+        self._refresh_label(resample=True)
+        self._emit_view()
+
+    def zoom_by(self, factor):
+        self._set_manual_zoom(self.current_scale() * factor)
+
+    def apply_sync(self, zoom, cx_ratio, cy_ratio):
+        """被另一侧同步：同缩放比例 + 同一相对视野中心（不回发信号）。"""
+        if self._pm is None or self._pm.isNull():
+            return
+        self._mode = "manual"
+        self._zoom = max(0.05, min(32.0, float(zoom)))
+        dw, dh = self._dims()
+        left = self.width() / 2.0 - cx_ratio * dw
+        top = self.height() / 2.0 - cy_ratio * dh
+        self._pan_x = left - (self.width() - dw) / 2.0
+        self._pan_y = top - (self.height() - dh) / 2.0
+        self._clamp_pan()
+        self._refresh_label(resample=True)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.reposition_overlays()
+        if self._pm is not None:
+            self._clamp_pan()
+            self._refresh_label(resample=(self._mode == "fit"))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.reposition_overlays()
+        if self._pm is not None:
+            self._refresh_label(resample=True)
+
+    # ---------------------------------------------------------- 手势
+
+    def wheelEvent(self, event):
+        if self._pm is None or self._pm.isNull():
+            event.ignore()
+            return
+        dy = event.angleDelta().y()
+        if not dy:
+            event.ignore()
+            return
+        factor = 1.2 ** (dy / 120.0)
+        self._set_manual_zoom(self.current_scale() * factor, (event.position().x(), event.position().y()))
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if self._pm is None or self._pm.isNull():
+            event.ignore()
+            return
+        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+            self._drag = (event.globalPosition().toPoint(), self._pan_x, self._pan_y)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag is not None:
+            g0, px, py = self._drag
+            g = event.globalPosition().toPoint()
+            self._pan_x = px + (g.x() - g0.x())
+            self._pan_y = py + (g.y() - g0.y())
+            self._clamp_pan()
+            self._apply_geometry()
+            self._emit_view()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._drag is not None and event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+            self._drag = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self._pm is None or self._pm.isNull():
+            event.ignore()
+            return
+        if self._mode == "fit":
+            self._set_manual_zoom(1.0, (event.position().x(), event.position().y()))
+        else:
+            self.set_fit()
+        event.accept()
+
+
+class LargePreviewDialog(QDialog):
+    """大图预览：1:1 / 滚轮缩放 / 拖动平移 / 双图并排同步对比 / 系统默认程序打开。"""
+
+    _decoded = pyqtSignal(int, object)
+    _decoded_b = pyqtSignal(int, object)
+    _decoded_slot = pyqtSignal(int, int, str, object)
+
+    RADIUS = 14
+    HEAD_H = 56
 
     def __init__(self, paths, start_index=0, parent=None):
         super().__init__(parent)
         self._paths = list(paths)
         self._index = max(0, min(start_index, len(self._paths) - 1)) if self._paths else 0
+        self._compare_index = self._default_b_index()
+        self._compare_mode = False
+        self._shown_b_path = ""
+        self._combos_ready = False
+        self._syncing_view = False
         self._decoding = False
         self._token = 0
         self._name_full = ""
         self._drag_offset = None
-        # 无边框圆角卡片（去掉系统标题栏的灰底）；窗口整体仍可拖动
+        self._orig_pm = None
+        self._img_cache = OrderedDict()
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumSize(760, 580)
+        self.setMinimumSize(860, 620)
+        self.resize(920, 680)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 14)
         lay.setSpacing(10)
 
-        # ---- 顶部：文件名 + 序号 + 关闭（整条可拖动） ----
         head = QHBoxLayout()
         head.setSpacing(10)
         self._lbl_name = QLabel()
@@ -260,50 +531,126 @@ class LargePreviewDialog(QDialog):
         btn_close.clicked.connect(self.reject)
         head.addWidget(btn_close, 0)
         lay.addLayout(head)
-        hair = QFrame()          # 标题与图区之间的细分隔线
+        hair = QFrame()
         hair.setProperty("role", "hairline")
         hair.setFixedHeight(1)
         lay.addWidget(hair)
 
-        # ---- 图区：带描边的渐变画框，图片居中留白（留白由布局边距给，避免 QSS 边框吃掉 margin） ----
+        # 并排模式左右选图行（默认隐藏，不拖慢单图预览）
+        self._cmp_bar = QWidget()
+        cb = QHBoxLayout(self._cmp_bar)
+        cb.setContentsMargins(0, 0, 0, 0)
+        cb.setSpacing(8)
+        cb.addWidget(QLabel("左图"))
+        self._combo_a = QComboBox()
+        self._combo_a.setMinimumWidth(210)
+        self._combo_a.setMaximumWidth(270)
+        self._combo_a.setMinimumContentsLength(10)
+        self._combo_a.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._combo_a.activated.connect(self._on_combo_a)
+        cb.addWidget(self._combo_a)
+        cb.addSpacing(8)
+        cb.addWidget(QLabel("右图"))
+        self._combo_b = QComboBox()
+        self._combo_b.setMinimumWidth(210)
+        self._combo_b.setMaximumWidth(270)
+        self._combo_b.setMinimumContentsLength(10)
+        self._combo_b.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._combo_b.activated.connect(self._on_combo_b)
+        cb.addWidget(self._combo_b)
+        cb.addStretch(1)
+        self._sync_check = QCheckBox("同步缩放与视野")
+        self._sync_check.setChecked(True)
+        self._sync_check.setToolTip("左图缩放或拖动时，右图同步到相同像素倍率与相对中心位置")
+        self._sync_check.toggled.connect(self._on_sync_toggled)
+        cb.addWidget(self._sync_check)
+        self._cmp_bar.setVisible(False)
+        lay.addWidget(self._cmp_bar)
+
         self._stage = QFrame()
         self._stage.setObjectName("PreviewStage")
-        self._stage.setMinimumSize(640, 440)
-        stage_lay = QVBoxLayout(self._stage)
+        self._stage.setMinimumSize(640, 420)
+        stage_lay = QHBoxLayout(self._stage)
         stage_lay.setContentsMargins(12, 12, 12, 12)
-        self._image = QLabel()
-        self._image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        stage_lay.addWidget(self._image)
+        stage_lay.setSpacing(10)
+        self._pane_a = _CanvasPane(self._stage)
+        self._pane_b = _CanvasPane(self._stage)
+        self._pane_b.setVisible(False)
+        stage_lay.addWidget(self._pane_a, 1)
+        stage_lay.addWidget(self._pane_b, 1)
         lay.addWidget(self._stage, 1)
-        self._skel = SkeletonBlock(self._image, radius=10)
 
-        # ---- 底部：上一张 / 下一张 + 右下角缩放手柄 ----
+        # 兼容旧引用：_image 指向主图 QLabel，_skel 指向主图骨架
+        self._image = self._pane_a.image
+        self._skel = self._pane_a._skel
+        self._pane_a.viewChanged.connect(self._on_a_view_changed)
+
+        # 底部工具栏：导航 + 精确缩放 + 并排 + 系统打开
         bar = QHBoxLayout()
-        bar.setSpacing(10)
+        bar.setSpacing(7)
         self._btn_prev = QPushButton("上一张")
         bind_icon(self._btn_prev, "arrow-left")
         self._btn_prev.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_prev.clicked.connect(self._go_prev)
         bar.addWidget(self._btn_prev)
-        bar.addStretch(1)
         self._btn_next = QPushButton("下一张")
         bind_icon(self._btn_next, "arrow-right")
         self._btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_next.clicked.connect(self._go_next)
         bar.addWidget(self._btn_next)
+
+        self._btn_fit = QPushButton("适配")
+        self._btn_fit.setToolTip("完整显示在当前画框内（快捷键 0）")
+        self._btn_fit.clicked.connect(lambda: self._pane_a.set_fit())
+        bar.addWidget(self._btn_fit)
+        self._btn_11 = QPushButton("1:1")
+        self._btn_11.setToolTip("按原始像素 1:1 查看（快捷键 1）")
+        self._btn_11.clicked.connect(lambda: self._pane_a.set_one_to_one())
+        bar.addWidget(self._btn_11)
+        btn_zout = QPushButton()
+        bind_icon(btn_zout, "minus")
+        btn_zout.setFixedSize(30, 30)
+        btn_zout.setToolTip("缩小一级（快捷键 -）")
+        btn_zout.clicked.connect(lambda: self._pane_a.zoom_by(1 / 1.25))
+        bar.addWidget(btn_zout)
+        self._lbl_zoom = QLabel("适配")
+        self._lbl_zoom.setProperty("role", "caption")
+        self._lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl_zoom.setMinimumWidth(48)
+        bar.addWidget(self._lbl_zoom)
+        btn_zin = QPushButton()
+        bind_icon(btn_zin, "plus")
+        btn_zin.setFixedSize(30, 30)
+        btn_zin.setToolTip("放大一级（快捷键 +）")
+        btn_zin.clicked.connect(lambda: self._pane_a.zoom_by(1.25))
+        bar.addWidget(btn_zin)
+
+        bar.addStretch(1)
+        self._btn_compare = QPushButton("并排对比")
+        bind_icon(self._btn_compare, "compare")
+        self._btn_compare.setCheckable(True)
+        self._btn_compare.setToolTip("左右并排查看两张图，可分别选图并同步缩放/拖动")
+        self._btn_compare.toggled.connect(self._toggle_compare)
+        bar.addWidget(self._btn_compare)
+        btn_open = QPushButton("系统打开")
+        bind_icon(btn_open, "export")
+        btn_open.setToolTip("用 Windows 默认看图程序打开当前左图")
+        btn_open.clicked.connect(self._open_external)
+        bar.addWidget(btn_open)
         grip = QSizeGrip(self)
         grip.setFixedSize(14, 14)
         bar.addWidget(grip, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         lay.addLayout(bar)
 
         self._decoded.connect(self._on_decoded)
+        self._decoded_b.connect(self._on_decoded_b)
+        self._decoded_slot.connect(self._on_slot_decoded)
         self._set_index()
         self._decode_current()
 
-    # ------------------------------------------------------------- 自绘卡片
+    # ------------------------------------------------------------- 自绘卡片 / 拖动
 
     def paintEvent(self, event):
-        """整窗自绘：圆角 + 主题渐变底 + 1px 描边（等效"美化后的窗口边框"）。"""
         pal = self.palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -311,13 +658,15 @@ class LargePreviewDialog(QDialog):
         path = QPainterPath()
         path.addRoundedRect(rect, self.RADIUS, self.RADIUS)
         grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
-        grad.setColorAt(0.0, pal.color(QPalette.ColorRole.Base))     # 顶部略亮
-        grad.setColorAt(1.0, pal.color(QPalette.ColorRole.Window))   # 底部回归背景
+        c0 = QColor(pal.color(QPalette.ColorRole.Base))
+        c1 = QColor(pal.color(QPalette.ColorRole.Window))
+        c0.setAlpha(255)
+        c1.setAlpha(255)
+        grad.setColorAt(0.0, c0)
+        grad.setColorAt(1.0, c1)
         p.setPen(QPen(pal.color(QPalette.ColorRole.Mid), 1))
         p.setBrush(grad)
         p.drawPath(path)
-
-    # ------------------------------------------------------------- 拖动 / 尺寸
 
     def mousePressEvent(self, event):
         if (event.button() == Qt.MouseButton.LeftButton
@@ -342,28 +691,56 @@ class LargePreviewDialog(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._center_skeleton()
+        self._pane_a.reposition_overlays()
+        self._pane_b.reposition_overlays()
         self._elide_name()
+        self._rescale_image()
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._center_skeleton()
+        self._pane_a.reposition_overlays()
+        self._pane_b.reposition_overlays()
 
     def _center_skeleton(self):
-        """骨架块居中，约占图区 46%×36%（不铺满，避免误以为是真图）。"""
-        r = self._image.rect()
-        w = max(160, int(r.width() * 0.46))
-        h = max(100, int(r.height() * 0.36))
-        self._skel.setGeometry(r.x() + (r.width() - w) // 2,
-                               r.y() + (r.height() - h) // 2, w, h)
+        self._pane_a.reposition_overlays()
 
     def _elide_name(self):
-        """长文件名中间省略，避免撑宽窗口（悬停有完整名 tooltip）。"""
         if not self._name_full or self._lbl_name.width() <= 0:
             return
         fm = QFontMetrics(self._lbl_name.font())
         self._lbl_name.setText(fm.elidedText(
             self._name_full, Qt.TextElideMode.ElideMiddle, self._lbl_name.width()))
+
+    def _default_b_index(self):
+        n = len(self._paths)
+        if n < 2:
+            return 0
+        b = (self._index + 1) % n
+        if self._paths[b] == self._paths[self._index] and n > 2:
+            for k in range(n):
+                if k != self._index and self._paths[k] != self._paths[self._index]:
+                    return k
+        return b
+
+    def _ensure_combos(self):
+        if self._combos_ready:
+            return
+        for combo in (self._combo_a, self._combo_b):
+            combo.blockSignals(True)
+            combo.clear()
+            for p in self._paths:
+                combo.addItem(os.path.basename(p), p)
+                combo.setItemData(combo.count() - 1, p, Qt.ItemDataRole.ToolTipRole)
+            combo.blockSignals(False)
+        self._combos_ready = True
+
+    def _sync_combos(self):
+        if not self._combos_ready:
+            return
+        for combo, idx in ((self._combo_a, self._index), (self._combo_b, self._compare_index)):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
 
     def _set_index(self):
         n = len(self._paths)
@@ -372,71 +749,228 @@ class LargePreviewDialog(QDialog):
         self._lbl_index.setText(f"{self._index + 1} / {n}" if n else "")
         cur = self._paths[self._index] if self._paths else ""
         self._name_full = os.path.basename(cur) if cur else "预览"
-        self._lbl_name.setToolTip(self._name_full)
+        self._lbl_name.setToolTip(cur)
         self.setWindowTitle(self._name_full)
         self._elide_name()
+        self._sync_combos()
+
+    # ------------------------------------------------------------- 解码缓存与加载
+
+    def _request_image(self, path, slot):
+        if path in self._img_cache:
+            qimg = self._img_cache.pop(path)
+            self._img_cache[path] = qimg
+            if slot == 0:
+                self._show(qimg)
+            else:
+                self._show_b(qimg)
+            return
+        token = self._token
+        if slot == 0:
+            self._pane_a.set_loading()
+        else:
+            self._pane_b.set_loading()
+        t = threading.Thread(target=self._decode_worker,
+                             args=(path, token, slot), daemon=True)
+        t.start()
+
+    def _decode_worker(self, path, token, slot):
+        """全分辨率后台解码：大图查看器的 1:1 必须是原始像素，不能用 400px 缩略图冒充。"""
+        ext = os.path.splitext(path)[1].lower()
+        qimg = None
+        try:
+            if ext in IMAGE_EXTS:
+                from PIL import Image
+                with Image.open(path) as im:
+                    im.load()
+                    qimg = pil_to_qimage(im.convert("RGB"))
+            elif ext in VIDEO_EXTS:
+                from core.ffmpeg import get_video_preview_frame
+                frame = get_video_preview_frame(path)
+                if frame is not None:
+                    qimg = pil_to_qimage(frame)
+            if qimg is None or qimg.isNull():
+                qimg = load_preview_qimage(path)
+        except Exception:
+            qimg = load_preview_qimage(path)
+        try:
+            self._decoded_slot.emit(token, slot, path, qimg)
+        except RuntimeError:
+            pass
+
+    def _cache_put(self, path, qimg):
+        self._img_cache[path] = qimg
+        while len(self._img_cache) > 4:
+            self._img_cache.popitem(last=False)
 
     def _decode_current(self):
         if not self._paths:
             return
-        self._decoding = True
         self._token += 1
-        self._image.clear()
-        self._center_skeleton()
-        self._skel.show()
-        self._skel.raise_()
-        t = threading.Thread(target=self._decode,
-                             args=(self._paths[self._index], self._token), daemon=True)
-        t.start()
-
-    def _decode(self, path, token):
-        """后台线程：只做解码，结果交给主线程渲染。"""
-        qimg = load_preview_qimage(path)
-        try:
-            self._decoded.emit(token, qimg)
-        except RuntimeError:
-            pass   # 对话框已销毁
+        self._orig_pm = None
+        self._request_image(self._paths[self._index], 0)
+        if self._compare_mode and 0 <= self._compare_index < len(self._paths):
+            self._request_image(self._paths[self._compare_index], 1)
 
     def _on_decoded(self, token, qimg):
+        if token != self._token or not self._paths:
+            return
+        self._cache_put(self._paths[self._index], qimg)
+        self._show(qimg)
+
+    def _on_decoded_b(self, token, qimg):
+        if token != self._token or not (0 <= self._compare_index < len(self._paths)):
+            return
+        self._cache_put(self._paths[self._compare_index], qimg)
+        self._show_b(qimg)
+
+    def _on_slot_decoded(self, token, slot, path, qimg):
+        """按实际解码路径缓存；仅当该槽当前仍指向该路径时才上屏（防右图快选竞态）。"""
+        self._cache_put(path, qimg)
         if token != self._token:
-            return   # 过期结果（用户已切到别的图）
-        self._decoding = False
-        if qimg is not None and not qimg.isNull():
-            self._show(qimg)
-        else:
-            self._skel.hide()
-            self._image.setText("无法预览")
+            return
+        if slot == 0:
+            if self._paths and self._paths[self._index] == path:
+                self._show(qimg)
+        elif self._compare_mode and 0 <= self._compare_index < len(self._paths):
+            if self._paths[self._compare_index] == path:
+                self._show_b(qimg)
 
     def _show(self, qimg):
-        # 等比限制在图区内（画框留白由布局边距提供）
-        pm = QPixmap.fromImage(qimg)
-        avail = self._image.size()
-        scaled = pm.scaled(avail.width(), avail.height(),
-                           Qt.AspectRatioMode.KeepAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation)
-        self._image.setPixmap(scaled)
-        self._skel.hide()
-        fade_in(self._image, FAST_MS)
+        if qimg is not None and not qimg.isNull():
+            self._orig_pm = QPixmap.fromImage(qimg)
+            self._pane_a.set_pixmap(self._orig_pm)
+            if not self._compare_mode or self._sync_check.isChecked():
+                pass
+            fade_in(self._pane_a, FAST_MS)
+        else:
+            self._orig_pm = None
+            self._pane_a.clear_to_message("无法预览该图片")
+
+    def _show_b(self, qimg):
+        self._shown_b_path = self._paths[self._compare_index] if 0 <= self._compare_index < len(self._paths) else ""
+        if qimg is not None and not qimg.isNull():
+            self._pane_b.set_pixmap(QPixmap.fromImage(qimg))
+            if self._sync_check.isChecked():
+                self._sync_b_now()
+        else:
+            self._pane_b.clear_to_message("右图无法预览")
+
+    def _rescale_image(self):
+        # _CanvasPane 自己在 resizeEvent 里按模式重排；这里保留接口兼容
+        self._pane_a.reposition_overlays()
+        self._pane_b.reposition_overlays()
 
     def _go_prev(self):
         if self._index > 0:
             self._index -= 1
-            self._set_index()
-            self._decode_current()
+            self._after_nav()
 
     def _go_next(self):
         if self._index < len(self._paths) - 1:
             self._index += 1
-            self._set_index()
-            self._decode_current()
+            self._after_nav()
+
+    def _after_nav(self):
+        if self._compare_mode and self._paths[self._compare_index] == self._paths[self._index]:
+            self._compare_index = self._default_b_index()
+        self._set_index()
+        self._decode_current()
+
+    # ------------------------------------------------------------- 缩放 / 并排 / 外部打开
+
+    def _on_a_view_changed(self, _z, _cx, _cy):
+        self._lbl_zoom.setText(self._pane_a.zoom_text())
+        if (self._compare_mode and self._sync_check.isChecked()
+                and not self._syncing_view and self._pane_b.isVisible()):
+            self._sync_b_now()
+
+    def _sync_b_now(self):
+        if self._pane_a._pm is None:
+            return
+        self._syncing_view = True
+        try:
+            cx, cy = self._pane_a._center_ratio()
+            self._pane_b.apply_sync(self._pane_a.current_scale(), cx, cy)
+        finally:
+            self._syncing_view = False
+
+    def _on_sync_toggled(self, checked):
+        if checked:
+            self._sync_b_now()
+
+    def _toggle_compare(self, checked):
+        if checked and len(self._paths) < 2:
+            self._btn_compare.blockSignals(True)
+            self._btn_compare.setChecked(False)
+            self._btn_compare.blockSignals(False)
+            Toast.popup(self, "至少需要 2 张图片才能并排对比", "info")
+            return
+        self._compare_mode = bool(checked)
+        self._ensure_combos()
+        if self._compare_mode:
+            self._compare_index = self._default_b_index()
+            self._cmp_bar.setVisible(True)
+            self._pane_b.setVisible(True)
+            self._sync_combos()
+            self._request_image(self._paths[self._compare_index], 1)
+            QTimer.singleShot(0, self._sync_b_now)
+        else:
+            self._cmp_bar.setVisible(False)
+            self._pane_b.setVisible(False)
+
+    def _on_combo_a(self, idx):
+        if 0 <= idx < len(self._paths):
+            self._index = idx
+            self._after_nav()
+
+    def _on_combo_b(self, idx):
+        if 0 <= idx < len(self._paths):
+            self._compare_index = idx
+            self._request_image(self._paths[idx], 1)
+
+    def _open_external(self):
+        if not self._paths:
+            return
+        path = self._paths[self._index]
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            Toast.popup(self, f"无法调用系统看图程序：{e}", "warning")
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+        k = event.key()
+        if k == Qt.Key.Key_Escape:
+            self.reject()
+            event.accept()
+            return
+        if k in (Qt.Key.Key_Left, Qt.Key.Key_Up):
             self._go_prev()
             event.accept()
             return
-        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Down):
+        if k in (Qt.Key.Key_Right, Qt.Key.Key_Down):
             self._go_next()
+            event.accept()
+            return
+        if k == Qt.Key.Key_0:
+            self._pane_a.set_fit()
+            event.accept()
+            return
+        if k == Qt.Key.Key_1:
+            self._pane_a.set_one_to_one()
+            event.accept()
+            return
+        if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self._pane_a.zoom_by(1.25)
+            event.accept()
+            return
+        if k == Qt.Key.Key_Minus:
+            self._pane_a.zoom_by(1 / 1.25)
             event.accept()
             return
         super().keyPressEvent(event)

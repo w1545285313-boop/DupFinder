@@ -11,11 +11,11 @@
 <table>
 <tr><th></th><th>只是想用（99% 的人）</th><th>想改代码 / 自己构建</th></tr>
 <tr><td><b>怎么做</b></td><td>去 <a href="https://github.com/w1545285313-boop/DupFinder/releases">Releases</a> 下 zip → 解压 → <b>双击 <code>DupFinder.exe</code></b></td><td><code>git clone</code> → <code>pip install -r requirements.txt</code> → <code>python main.py</code></td></tr>
-<tr><td><b>主入口</b></td><td><b><code>DupFinder.exe</code></b>（17.5 MB，图形界面）</td><td><code>main.py</code>（命令行启动，需要 Python）</td></tr>
+<tr><td><b>主入口</b></td><td><b><code>DupFinder.exe</code></b>（17.7 MB，图形界面）</td><td><code>main.py</code>（命令行启动，需要 Python）</td></tr>
 <tr><td><b>需要装 Python</b></td><td>❌ 不需要</td><td>✅ 需要 3.10 / 3.11</td></tr>
 <tr><td><b>需要 pip 装依赖</b></td><td>❌ 不需要（PyQt6 / OpenCV / NumPy / SciPy / scikit-learn / Pillow 全内置）</td><td>✅ 需要</td></tr>
 <tr><td><b>需要 ffmpeg</b></td><td>❌ 不需要（ffmpeg + ffprobe + MediaInfo 已在包内）</td><td>✅ 要自己放到项目根目录</td></tr>
-<tr><td><b>体积</b></td><td>296 MB（解压后 746 MB）</td><td>约 500 KB</td></tr>
+<tr><td><b>体积</b></td><td>297 MB（解压后 747 MB）</td><td>约 500 KB</td></tr>
 </table>
 
 **仓库首页显示的是源码** —— `main.py` 只是源码入口，普通用户不需要看它。下 Release 的 exe，解压后只有两样东西：
@@ -94,7 +94,7 @@ DupFinder 面向「硬盘里有一堆重复的图片和视频，但普通工具�
 
 ## 快速上手
 
-1. 到 [**Releases**](https://github.com/w1545285313-boop/DupFinder/releases) 下 `DupFinder-v2.2-win64.zip`（296 MB）
+1. 到 [**Releases**](https://github.com/w1545285313-boop/DupFinder/releases) 下 `DupFinder-v2.3-win64.zip`（297 MB）
 2. **完整解压**到本地硬盘 —— 别在压缩包里直接双击，也别放 U 盘跑
 3. 双击 `DupFinder.exe` → 点「＋ 添加文件夹」→ 选模式 → 「🚀 开始扫描」
 
@@ -131,7 +131,7 @@ python main.py
 | 项 | 要求 |
 | --- | --- |
 | Python（源码版） | **3.10 / 3.11**（已验证）。3.12+ 部分包可能还没有预编译 wheel |
-| 磁盘（打包版） | 解压后约 746 MB |
+| 磁盘（打包版） | 解压后约 747 MB |
 | 网络 | 不需要（纯本地计算，不联网） |
 
 **系统要求、已知问题、故障排查：[docs/兼容性与已知问题.md](docs/兼容性与已知问题.md)**

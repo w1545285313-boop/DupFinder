@@ -132,7 +132,15 @@ def _text_icon(text: str, tint: str, font_size: int = 16) -> QIcon:
 _factory = IconFactory()
 
 
-def icon(name: str, fallback_text: str = None) -> QIcon:
+def icon(name: str, fallback_text: str = None, color: str = None) -> QIcon:
+    if color:
+        svg_path = _resolve_svg(name)
+        if svg_path:
+            raw = _factory._raw.get(name)
+            if raw is None:
+                raw = _render_svg(svg_path)
+                _factory._raw[name] = raw
+            return QIcon(_tint_pixmap(raw, color))
     return _factory.icon(name, fallback_text)
 
 
@@ -141,17 +149,17 @@ def set_tint(color: str):
     _factory.set_tint(color)
 
 
-def bind_icon(widget, name: str):
+def bind_icon(widget, name: str, color: str = None):
     """给按钮/动作挂图标，并把图标名记在控件上。
 
-    切主题时 `retint_tree()` 靠这个记录把已挂载的图标按新颜色重取——QIcon 里的
-    着色是烘焙进位图的，只清工厂缓存不会让界面上已经挂上去的图标变色。
+    color 传入时固定使用该色（如实心青绿底按钮配白箭头），切主题 retint 时仍保持该色。
     """
     try:
         widget.setProperty("dupIcon", str(name))
+        widget.setProperty("dupIconTint", str(color) if color else "")
     except Exception:
         pass
-    widget.setIcon(icon(name))
+    widget.setIcon(icon(name, color=color))
 
 
 def retint_tree(root):
@@ -167,7 +175,8 @@ def retint_tree(root):
         if not name:
             continue
         try:
-            w.setIcon(icon(str(name)))
+            tint = w.property("dupIconTint")
+            w.setIcon(icon(str(name), color=str(tint) if tint else None))
         except Exception:
             pass
     # 控件自身的 QAction（右键菜单/工具菜单）不在 findChildren(QWidget) 里

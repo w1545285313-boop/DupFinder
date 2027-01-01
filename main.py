@@ -13,6 +13,20 @@ import logging
 import threading
 import faulthandler
 
+def _load_app_icon():
+    """加载彩色软件图标（多尺寸 ICO + 高清 PNG），替代原先被统一染灰的单色 app.svg。"""
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+    assets = os.path.join(base, "assets")
+    ic = QIcon()
+    for name in ("app.ico", "app_icon.png"):
+        p = os.path.join(assets, name)
+        if os.path.exists(p):
+            ic.addFile(p)
+    if ic.availableSizes():
+        return ic
+    return icon("app")
+
+
 # 线程池环境约束（TF/torch 与 Qt 事件循环共存时的保护）
 os.environ.setdefault("OMP_NUM_THREADS", str(min(8, os.cpu_count() or 4)))
 os.environ.setdefault("TF_NUM_INTRAOP_THREADS", "4")
@@ -20,6 +34,7 @@ os.environ.setdefault("TF_NUM_INTRAOP_THREADS", "4")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import Qt
 
 from core import config, deps
@@ -151,12 +166,14 @@ def main():
     theme_manager = ThemeManager(app, cfg.get("COLORS", {}))
     theme_manager.apply(theme, animate=False)
 
-    # 图标着色（按当前主题的次要文字色）与应用窗口图标
+    # 图标着色（按当前主题的次要文字色）与应用彩色软件图标
     colors = cfg.get("COLORS", {}).get(theme, {})
     set_tint(colors.get("text_secondary", "#757575"))
-    app.setWindowIcon(icon("app"))
+    app_icon = _load_app_icon()
+    app.setWindowIcon(app_icon)
 
     win = MainWindow(cfg, theme_manager, theme=theme)
+    win.setWindowIcon(app_icon)
     win.set_theme(theme)
     # 窗口上屏前先存一张纯桌面快照：切主题进出毛玻璃时用它做背景，避免在
     # 换壳遮挡窗盖着的情况下抓屏，把旧画面抓进毛玻璃背景。

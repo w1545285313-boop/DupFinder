@@ -11,18 +11,21 @@
 import csv
 import os
 
-from PyQt6.QtCore import QModelIndex, Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtCore import QEvent, QModelIndex, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QPushButton, QStackedWidget, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from core.fileutils import IMAGE_EXTS, VIDEO_EXTS
 from core.media_info import MediaInfoAnalyzer
+from ..icons import bind_icon
+from ..widgets.drop_support import DropPathsMixin
 from ..widgets.empty_state import EmptyState
 from ..widgets.toast import Toast
+from ..widgets.diff_style import analyze_values, apply_group_style
 
 MAX_FILES = 5
 
@@ -80,7 +83,7 @@ class _ParseWorker(QThread):
         self.done.emit(self._token, results)
 
 
-class MediaInfoCompareView(QWidget):
+class MediaInfoCompareView(DropPathsMixin, QWidget):
     """字段 × 文件 的详细对比视图（最多 5 列），页面与大窗口共用。"""
 
     files_changed = pyqtSignal(int)     # 当前文件数
@@ -93,6 +96,7 @@ class MediaInfoCompareView(QWidget):
         self._worker = None
         self._datas = []
         self._rows = []          # [(section_item, child_item, is_diff, hay), ...]
+        self._row_info = {}      # id(child_item) -> analyze_values 详情
         self._shown_rows = 0
         self._parsing = False
         self._pending = False
@@ -106,8 +110,8 @@ class MediaInfoCompareView(QWidget):
 
         # ---- 空状态（拖入引导） ----
         self._empty = EmptyState(
-            "", "拖入文件查看元数据",
-            f"再次拖入会自动左右分屏对比，最多 {MAX_FILES} 个文件；"
+            "file-info", "拖入文件查看元数据",
+            f"拖入文件即可添加，再次拖入自动加入对比，最多 {MAX_FILES} 个文件；"
             "支持图片、视频、音频与字幕文件。")
         self._empty.add_action("选择文件", self.choose_files, primary=True)
         self._stack.addWidget(self._empty)
@@ -121,27 +125,51 @@ class MediaInfoCompareView(QWidget):
         tools = QHBoxLayout()
         tools.setSpacing(8)
         self._search = QLineEdit()
-        self._search.setPlaceholderText("搜索字段名或值…")
+        self._search.setPlaceholderText("搜索字段名、值或轨道…")
         self._search.setClearButtonEnabled(True)
-        self._search.setFixedWidth(300)
+        self._search.setMinimumWidth(220)
+        self._search.setMaximumWidth(360)
+        self._search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         # 不让输入框自己吞掉文件拖放：拖到搜索框也应交给整页/窗口处理
         self._search.setAcceptDrops(False)
         self._search.textChanged.connect(self._apply_filter)
         tools.addWidget(self._search)
         self._only_diff = QCheckBox("只看差异")
-        self._only_diff.toggled.connect(self._apply_filter)
+        self._only_diff.setToolTip("默认包含“部分文件缺字段”的差异；下方“含缺失”可切换严格值差异")
+        self._only_diff.toggled.connect(self._on_only_diff_toggled)
         tools.addWidget(self._only_diff)
+        self._include_missing = QCheckBox("含缺失")
+        self._include_missing.setChecked(True)
+        self._include_missing.setEnabled(False)
+        self._include_missing.setToolTip("勾选：缺失不一致也显示；取消：仅显示非空值本身不同的字段")
+        self._include_missing.toggled.connect(self._apply_filter)
+        tools.addWidget(self._include_missing)
+        self._minority_check = QCheckBox("突出少数值")
+        self._minority_check.setChecked(True)
+        self._minority_check.setToolTip("圆点同色代表值相同；有明确多数值时加亮少数派")
+        self._minority_check.toggled.connect(self._restyle_rows)
+        tools.addWidget(self._minority_check)
+        self._btn_copy = QPushButton("复制选中")
+        bind_icon(self._btn_copy, "file")
+        self._btn_copy.setToolTip("复制选中字段行（Ctrl+C）")
+        self._btn_copy.clicked.connect(self.copy_selection)
+        tools.addWidget(self._btn_copy)
         tools.addStretch(1)
-        hint = QLabel(f"最多 {MAX_FILES} 个文件")
-        hint.setProperty("role", "caption")
-        tools.addWidget(hint)
         cl.addLayout(tools)
 
+        self._chip_scroll = QScrollArea()
+        self._chip_scroll.setObjectName("ChipScroll")
+        self._chip_scroll.setWidgetResizable(True)
+        self._chip_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._chip_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._chip_scroll.setFixedHeight(48)
         self._chip_host = QWidget()
         self._chip_lay = QHBoxLayout(self._chip_host)
-        self._chip_lay.setContentsMargins(0, 0, 0, 0)
+        self._chip_lay.setContentsMargins(0, 0, 4, 0)
         self._chip_lay.setSpacing(6)
-        cl.addWidget(self._chip_host)
+        self._chip_scroll.setWidget(self._chip_host)
+        cl.addWidget(self._chip_scroll)
 
         self._tree = QTreeWidget()
         self._tree.setRootIsDecorated(True)
@@ -160,6 +188,11 @@ class MediaInfoCompareView(QWidget):
 
         self._stack.addWidget(content)
         self._refresh_mode()
+
+        self._copy_shortcut = QShortcut(QKeySequence("Ctrl+C"), self._tree)
+        self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self._copy_shortcut.activated.connect(self.copy_selection)
+        self.install_drop(self._on_drop_files, f"松开即可添加媒体文件（最多 {MAX_FILES} 个）")
 
         # 应用退出时等解析线程收尾（窗口/页面两种宿主都覆盖）
         app = QApplication.instance()
@@ -239,10 +272,17 @@ class MediaInfoCompareView(QWidget):
             if len(name) > 28:          # 长文件名截断，避免胶囊把整行撑出横向滚动
                 name = name[:25] + "…"
             chip = QPushButton(f"{name}  ×")
-            chip.setToolTip(p)
+            chip.setProperty("role", "filter")
+            bind_icon(chip, "file")
+            chip.setToolTip(f"{p}\n点击移除这个文件")
+            chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             chip.clicked.connect(lambda _=False, _p=p: self.remove_file(_p))
             self._chip_lay.addWidget(chip)
         self._chip_lay.addStretch(1)
+        need = sum(self._chip_lay.itemAt(i).widget().sizeHint().width()
+                   for i in range(self._chip_lay.count() - 1) if self._chip_lay.itemAt(i).widget())
+        need += max(0, len(self._paths) - 1) * 6 + 12
+        self._chip_host.setMinimumWidth(need if self._paths else 0)
 
     # ------------------------------------------------------------- 解析
 
@@ -316,7 +356,7 @@ class MediaInfoCompareView(QWidget):
         # 字段列固定可拖拽；文件列等宽均分剩余宽度，5 个文件也能一屏看全
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self._tree.setColumnWidth(0, 200)
+        self._tree.setColumnWidth(0, 230)
         for i, p in enumerate(self._paths, start=1):
             header.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
             headerItem = self._tree.headerItem()
@@ -339,6 +379,7 @@ class MediaInfoCompareView(QWidget):
         """把 [data...] 合并成 分区 → 字段 → 各文件值 的树。"""
         self._tree.clear()
         self._rows = []
+        self._row_info = {}
         n = len(self._datas)
         if n == 0:
             self._show_placeholder("添加文件开始对比")
@@ -360,6 +401,9 @@ class MediaInfoCompareView(QWidget):
             f.setBold(True)
             sec_item.setFont(0, f)
             sec_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            pal = QApplication.palette()
+            sec_item.setBackground(0, pal.brush(QPalette.ColorRole.AlternateBase))
+            sec_item.setForeground(0, pal.brush(QPalette.ColorRole.Text))
             self._tree.addTopLevelItem(sec_item)
             self._span_row(sec_item)
 
@@ -376,23 +420,18 @@ class MediaInfoCompareView(QWidget):
                 for data in self._datas:
                     props = (data or {}).get("tracks", {}).get(key, {})
                     values.append(props.get(name))
-                # 缺失（—）与有值也算差异：对比时"少一个字段"本身就是要看的点
-                is_diff = len({"" if v in (None, "") else str(v) for v in values}) > 1
-
+                info = analyze_values(values)
+                is_diff = info["is_diff"]
                 child = QTreeWidgetItem([name] + [("—" if v in (None, "") else str(v))
                                                   for v in values])
-                if is_diff:
-                    accent = QColor(QApplication.instance().palette().color(
-                        QPalette.ColorRole.Highlight))
-                    for col in range(1, n + 1):
-                        child.setForeground(col, accent)
-                        fv = QFont(child.font(col))
-                        fv.setBold(True)
-                        child.setFont(col, fv)
-                for col, v in enumerate(values, start=1):
-                    child.setToolTip(col, "—" if v in (None, "") else str(v))
+                pal = QApplication.palette()
+                child.setToolTip(0, f"{label} · {name}\n{info['summary']}")
+                for col_idx in range(len(values)):
+                    apply_group_style(child, col_idx, info, pal,
+                                      self._minority_check.isChecked())
                 sec_item.addChild(child)
                 hay = f"{label} {key} {name} " + " ".join(str(v) for v in values if v)
+                self._row_info[id(child)] = info
                 self._rows.append((sec_item, child, is_diff, hay.lower()))
             sec_item.setExpanded(True)
 
@@ -403,12 +442,24 @@ class MediaInfoCompareView(QWidget):
         only_diff = self._only_diff.isChecked()
         shown = diffs = 0
         visible_sections = set()
+        inc_missing = self._include_missing.isChecked()
+        vdiff_shown = mdiff_shown = 0
         for sec, child, is_diff, hay in self._rows:
-            ok = (not only_diff or is_diff) and (not kw or kw in hay)
+            info = self._row_info.get(id(child), {})
+            diff_ok = (info.get("is_diff", is_diff) if inc_missing
+                       else info.get("value_diff", False))
+            ok = (not only_diff or diff_ok) and (not kw or kw in hay)
             child.setHidden(not ok)
             if ok:
                 shown += 1
-                diffs += 1 if is_diff else 0
+                if info.get("value_diff"):
+                    vdiff_shown += 1
+                    diffs += 1
+                if info.get("missing_diff") and not info.get("value_diff"):
+                    mdiff_shown += 1
+                    diffs += 1
+                elif is_diff and not info:
+                    diffs += 1
                 visible_sections.add(id(sec))
         for i in range(self._tree.topLevelItemCount()):
             item = self._tree.topLevelItem(i)
@@ -420,7 +471,51 @@ class MediaInfoCompareView(QWidget):
             if shown == 0:
                 self._status.setText(f"{base} · 无匹配字段（可关闭“只看差异”或清空搜索）")
             else:
-                self._status.setText(f"{base} · 字段 {shown} · 差异 {diffs}")
+                extra = f"（值不同 {vdiff_shown} · 纯缺失 {mdiff_shown}）" if only_diff and diffs else ""
+                self._status.setText(f"{base} · 字段 {shown} · 差异 {diffs}{extra}")
+
+    def _on_only_diff_toggled(self, checked):
+        self._include_missing.setEnabled(bool(checked))
+        self._apply_filter()
+
+    def _restyle_rows(self):
+        pal = QApplication.palette()
+        hm = self._minority_check.isChecked()
+        for _sec, child, _d, _h in self._rows:
+            info = self._row_info.get(id(child))
+            if info:
+                for col_idx in range(len(self._paths)):
+                    apply_group_style(child, col_idx, info, pal, hm)
+
+    def _on_drop_files(self, paths):
+        files = [p for p in paths or [] if os.path.isfile(p)]
+        dirs = len(paths or []) - len(files)
+        if not files:
+            Toast.popup(self, "请拖入媒体文件（暂不支持文件夹）", "warning")
+            return
+        if self.add_paths(files) == 0:
+            Toast.popup(self, "这些文件已在对比列表中", "info")
+        elif dirs:
+            Toast.popup(self, f"已加入文件，{dirs} 个文件夹已忽略", "info")
+
+    def copy_selection(self):
+        selected = {item for item in self._tree.selectedItems() if item.childCount() == 0}
+        ordered = [(sec.text(0), child) for sec, child, _d, _h in self._rows if child in selected]
+        if not ordered:
+            Toast.popup(self, "请先点击要复制的字段行", "info")
+            return
+        lines = ["分区\t字段\t" + "\t".join(os.path.basename(p) for p in self._paths)]
+        for sec_name, child in ordered:
+            vals = [child.text(c) for c in range(1, len(self._paths) + 1)]
+            lines.append("\t".join([sec_name, child.text(0)] + vals))
+        QApplication.clipboard().setText("\n".join(lines))
+        Toast.popup(self, f"已复制 {len(ordered)} 行", "success")
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.PaletteChange and self._datas:
+            self._build_rows()
+            self._apply_filter()
+        super().changeEvent(event)
 
     # ------------------------------------------------------------- 导出
 
@@ -495,16 +590,29 @@ class MediaInfoCompareWindow(QDialog):
         head.addWidget(self._count)
         head.addStretch(1)
         self._btn_add = QPushButton("添加文件")
+        bind_icon(self._btn_add, "plus")
+        self._btn_add.setProperty("role", "primary")
         self._btn_add.clicked.connect(self._choose)
         self._btn_clear = QPushButton("清空")
+        bind_icon(self._btn_clear, "trash")
         self._btn_clear.clicked.connect(lambda: self.view.clear())
         self._btn_export = QPushButton("导出表格")
+        bind_icon(self._btn_export, "export")
         self._btn_export.clicked.connect(lambda: self.view.export())
         btn_close = QPushButton("关闭")
+        bind_icon(btn_close, "close")
         btn_close.clicked.connect(self.close)
         for b in (self._btn_add, self._btn_clear, self._btn_export, btn_close):
             head.addWidget(b)
         lay.addLayout(head)
+
+        sub = QLabel("圆点同色代表值相同，多数对少数时突出少数值；默认将部分缺失计入差异。支持拖入、搜索、只看差异与导出。")
+        sub.setProperty("role", "caption")
+        lay.addWidget(sub)
+        hair = QFrame()
+        hair.setProperty("role", "hairline")
+        hair.setFixedHeight(1)
+        lay.addWidget(hair)
 
         self.view = MediaInfoCompareView(self)
         self.view.files_changed.connect(self._on_files_changed)
@@ -525,7 +633,8 @@ class MediaInfoCompareWindow(QDialog):
         self.view.set_files(paths)
 
     def closeEvent(self, event):
-        self.view.shutdown()
+        # 不在关窗路径 worker.wait(5000)：大文件解析中点关闭会卡住主线程。
+        # 窗口关闭只是隐藏（可复用），真正退出由 aboutToQuit -> shutdown 等线程。
         super().closeEvent(event)
 
     def keyPressEvent(self, event):
