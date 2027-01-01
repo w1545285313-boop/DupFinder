@@ -15,7 +15,7 @@
 <tr><td><b>需要装 Python</b></td><td>❌ 不需要</td><td>✅ 需要 3.10 / 3.11</td></tr>
 <tr><td><b>需要 pip 装依赖</b></td><td>❌ 不需要（PyQt6 / OpenCV / NumPy / SciPy / scikit-learn / Pillow 全内置）</td><td>✅ 需要</td></tr>
 <tr><td><b>需要 ffmpeg</b></td><td>❌ 不需要（ffmpeg + ffprobe + MediaInfo 已在包内）</td><td>✅ 要自己放到项目根目录</td></tr>
-<tr><td><b>体积</b></td><td>297 MB（解压后 747 MB）</td><td>约 500 KB</td></tr>
+<tr><td><b>体积</b></td><td>178 MB（解压后 747 MB）</td><td>约 500 KB</td></tr>
 </table>
 
 **仓库首页显示的是源码** —— `main.py` 只是源码入口，普通用户不需要看它。下 Release 的 exe，解压后只有两样东西：
@@ -94,8 +94,8 @@ DupFinder 面向「硬盘里有一堆重复的图片和视频，但普通工具�
 
 ## 快速上手
 
-1. 到 [**Releases**](https://github.com/w1545285313-boop/DupFinder/releases) 下 `DupFinder-v2.3-win64.zip`（297 MB）
-2. **完整解压**到本地硬盘 —— 别在压缩包里直接双击，也别放 U 盘跑
+1. 到 [**Releases**](https://github.com/w1545285313-boop/DupFinder/releases) 下 `DupFinder-v2.3-win64.7z`（178 MB，7-Zip 格式）
+2. **完整解压**到本地硬盘（用 7-Zip / WinRAR 解压；Win11 新版资源管理器可直接打开 .7z）—— 别在压缩包里直接双击，也别放 U 盘跑
 3. 双击 `DupFinder.exe` → 点「＋ 添加文件夹」→ 选模式 → 「🚀 开始扫描」
 
 > 首次运行会弹 **「Windows 已保护你的电脑」**，这是没买代码签名证书的正常现象，不是病毒。
